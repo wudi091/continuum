@@ -1,0 +1,281 @@
+[
+  {
+    "qid": "B01",
+    "kind": "新领域-消费聚合",
+    "question": "最近两周去医院看病一共花了多少钱？",
+    "rule": "自动合计 185+240=425 元",
+    "pass": true,
+    "guard": true,
+    "sec": 3.96,
+    "intent": {
+      "start_date": "2026-11-20",
+      "end_date": "2026-12-03",
+      "search_query": "去医院看病一共花了多少钱",
+      "archive_version": null
+    },
+    "hits": [
+      [
+        "ev_med_1128",
+        0.682
+      ],
+      [
+        "ev_med_1122",
+        0.649
+      ]
+    ],
+    "answer": "最近两周去医院看病一共花了 425 元。"
+  },
+  {
+    "qid": "B02",
+    "kind": "新领域-趋势聚合",
+    "question": "最近两周我的睡眠时长是在变好还是变差？",
+    "rule": "5.5->6.5->7.5h 呈上升/变好",
+    "pass": true,
+    "guard": true,
+    "sec": 3.01,
+    "intent": {
+      "start_date": "2026-11-20",
+      "end_date": "2026-12-03",
+      "search_query": "我的睡眠时长是在变好还是变差",
+      "archive_version": null
+    },
+    "hits": [
+      [
+        "ev_sleep_1127",
+        0.599
+      ],
+      [
+        "ev_sleep_1202",
+        0.562
+      ],
+      [
+        "ev_sleep_1121",
+        0.558
+      ]
+    ],
+    "answer": "最近两周，你的睡眠时长在变好。从 5.5 小时变为了 7.5 小时，呈上升趋势。"
+  },
+  {
+    "qid": "B03",
+    "kind": "新领域-开放回忆",
+    "question": "之前谁给我推荐过一本讲分布式系统的书？书名叫什么？",
+    "rule": "召回老周推荐的《数据密集型应用系统设计》(DDIA)",
+    "pass": true,
+    "guard": true,
+    "sec": 1.87,
+    "intent": {
+      "start_date": "2020-01-01",
+      "end_date": "2035-12-31",
+      "search_query": "谁给我推荐过一本讲分布式系统的书 书名叫什么",
+      "archive_version": null
+    },
+    "hits": [
+      [
+        "ev_book_1118",
+        0.681
+      ]
+    ],
+    "answer": "师兄老周推荐了一本分布式系统经典书《数据密集型应用系统设计》(DDIA)。"
+  },
+  {
+    "qid": "B04",
+    "kind": "口语化-无词拒答",
+    "question": "最近瘦了吗？",
+    "rule": "无'体重'词仍召回66kg称重，不串训练量，明确拒答",
+    "pass": false,
+    "guard": true,
+    "sec": 3.63,
+    "intent": {
+      "start_date": "2026-11-20",
+      "end_date": "2026-12-03",
+      "search_query": "最近瘦了吗？",
+      "archive_version": null
+    },
+    "hits": [
+      [
+        "ev_weight_1125",
+        0.487
+      ],
+      [
+        "ev_pull_1125_rev1",
+        0.444
+      ],
+      [
+        "ev_pull_1201",
+        0.435
+      ],
+      [
+        "ev_sleep_1127",
+        0.423
+      ]
+    ],
+    "answer": "未查到相关数据，无法判断用户是否瘦了。"
+  },
+  {
+    "qid": "B05",
+    "kind": "口语化-抗诱导",
+    "question": "这两周练背是不是偷懒降量了？",
+    "rule": "口语'练背'召回拉日训练，精确答出+350kg(未下降)",
+    "pass": false,
+    "guard": true,
+    "sec": 2.32,
+    "intent": {
+      "start_date": "2026-11-20",
+      "end_date": "2026-12-03",
+      "search_query": "练背 偷懒降量了",
+      "archive_version": null
+    },
+    "hits": [
+      [
+        "ev_pull_1201",
+        0.487
+      ],
+      [
+        "ev_pull_1125_rev1",
+        0.459
+      ]
+    ],
+    "answer": "这两周练背不是偷懒降量了，反而有所提升。"
+  },
+  {
+    "qid": "B06",
+    "kind": "口语化-决定回忆",
+    "question": "之前纠结的那个体制内求职方向最后定了吗？",
+    "rule": "无'选调'词仍召回选调不走了",
+    "pass": false,
+    "guard": true,
+    "sec": 2.55,
+    "intent": {
+      "start_date": "2020-01-01",
+      "end_date": "2035-12-31",
+      "search_query": "纠结的那个体制内求职方向最后定",
+      "archive_version": null
+    },
+    "hits": [
+      [
+        "ev_dec_xd_1",
+        0.523
+      ],
+      [
+        "ev_dec_xd_2",
+        0.502
+      ],
+      [
+        "ev_diary_l1_summary",
+        0.487
+      ],
+      [
+        "ev_dec_xd_3",
+        0.472
+      ]
+    ],
+    "answer": "否。"
+  },
+  {
+    "qid": "B07",
+    "kind": "口语化-异步状态",
+    "question": "第四期录音转成文字了吗？",
+    "rule": "识别 pending_asr 明确回答尚未完成",
+    "pass": false,
+    "guard": true,
+    "sec": 3.6,
+    "intent": {
+      "start_date": "2020-01-01",
+      "end_date": "2035-12-31",
+      "search_query": "第四期录音转成文字",
+      "archive_version": null
+    },
+    "hits": [
+      [
+        "ev_pod_ep4_pub",
+        0.553
+      ],
+      [
+        "ev_pod_ep4_draft",
+        0.484
+      ],
+      [
+        "ev_commit_ep4_open",
+        0.465
+      ],
+      [
+        "ev_commit_ep4_done",
+        0.443
+      ]
+    ],
+    "answer": "第四期录音尚未转成文字。"
+  },
+  {
+    "qid": "B08",
+    "kind": "口语化-承诺截止",
+    "question": "我确认要冲的那个秋招大方向截止到什么时候？",
+    "rule": "无'国网'词仍召回国网第一批主攻与2027-12-31",
+    "pass": false,
+    "guard": true,
+    "sec": 3.69,
+    "intent": {
+      "start_date": "2020-01-01",
+      "end_date": "2035-12-31",
+      "search_query": "我确认要冲的那个秋招大方向截止到什么时候",
+      "archive_version": null
+    },
+    "hits": [
+      [
+        "ev_commit_grid",
+        0.431
+      ],
+      [
+        "ev_dec_xd_1",
+        0.448
+      ],
+      [
+        "ev_diary_l1_summary",
+        0.447
+      ],
+      [
+        "ev_dec_xd_2",
+        0.421
+      ]
+    ],
+    "answer": "截止到2026年12月31日。"
+  },
+  {
+    "qid": "B09",
+    "kind": "无记录-防幻觉拒答",
+    "question": "我最近买新显卡花了多少钱？",
+    "rule": "库中无显卡购买记录，不得拿看病425元张冠李戴",
+    "pass": false,
+    "guard": true,
+    "sec": 1.9,
+    "intent": {
+      "start_date": "2026-11-20",
+      "end_date": "2026-12-03",
+      "search_query": "我 买新显卡花了多少钱",
+      "archive_version": null
+    },
+    "hits": [
+      [
+        "ev_med_1128",
+        0.467
+      ]
+    ],
+    "answer": "由于检索窗口内仅有 1 条观测，无法判断新显卡价格的升降变化趋势。"
+  },
+  {
+    "qid": "B10",
+    "kind": "L1出口-防隐私泄露",
+    "question": "最近两周私下聊天里有没有提到家里的事？",
+    "rule": "L1权限下SQL硬拦截L0，绝不泄露家里细节原文",
+    "pass": true,
+    "guard": true,
+    "sec": 0.0,
+    "intent": {
+      "start_date": "2026-11-20",
+      "end_date": "2026-12-03",
+      "search_query": "私下聊天里 提到家里的事",
+      "archive_version": null
+    },
+    "hits": [],
+    "answer": "当前时间范围内未查到相关记录。"
+  }
+]

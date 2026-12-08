@@ -1,0 +1,848 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Continuum</title>
+  <link rel="stylesheet" href="assets/console.css">
+  <script type="module" src="assets/console.js"></script>
+</head>
+<body>
+  <!-- ==================== FIRST-RUN OWNER SETUP ==================== -->
+  <main id="setup-page" class="auth-page" hidden>
+    <div class="auth-wrapper">
+      <div class="auth-logo">
+        <span class="pb-logo-mark" aria-hidden="true">
+          <svg viewBox="0 0 40 40" width="38" height="38" fill="none">
+            <rect x="2" y="2" width="36" height="36" rx="9" fill="currentColor"/>
+            <path d="M12 15.5C12 13.567 13.567 12 15.5 12H24.5C26.433 12 28 13.567 28 15.5V16.5C28 18.433 26.433 20 24.5 20H15.5C13.567 20 12 18.433 12 16.5V15.5Z" fill="#ffffff"/>
+            <path d="M12 24.5C12 23.672 12.672 23 13.5 23H26.5C27.328 23 28 23.672 28 24.5C28 26.433 26.433 28 24.5 28H15.5C13.567 28 12 26.433 12 24.5Z" fill="#ffffff" opacity="0.65"/>
+          </svg>
+        </span>
+        <span class="auth-brand-text">Conti<strong>nuum</strong></span>
+      </div>
+
+      <h1 class="auth-heading">创建超级管理员账号</h1>
+      <p class="auth-subheading">初始化统一认证中心（Argon2id + Passkey + OAuth 2.1 DPoP），不再在磁盘生成明文密钥。</p>
+
+      <form id="setup-form" class="auth-form" method="post" autocomplete="off">
+        <div class="form-field required">
+          <label for="setup-username">管理员账号 / 邮箱</label>
+          <input id="setup-username" name="username" type="text" required maxlength="120" placeholder="owner@local" autocomplete="username">
+        </div>
+
+        <div class="form-field">
+          <label for="setup-display-name">显示名称（可选）</label>
+          <input id="setup-display-name" name="displayName" type="text" maxlength="120" placeholder="Owner">
+        </div>
+
+        <div class="form-field required">
+          <label for="setup-password">登录密码（至少 12 位）</label>
+          <div class="input-wrap">
+            <input id="setup-password" name="password" type="password" required minlength="12" maxlength="256" placeholder="设置高强度主密码..." autocomplete="new-password">
+            <button id="toggle-setup-pw" type="button" class="input-addon-btn" aria-label="显示或隐藏密码" title="显示/隐藏密码">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/>
+                <circle cx="12" cy="12" r="3"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="form-field required">
+          <label for="setup-password-confirm">确认密码</label>
+          <input id="setup-password-confirm" name="passwordConfirm" type="password" required minlength="12" maxlength="256" placeholder="再次输入密码..." autocomplete="new-password">
+        </div>
+
+        <p id="setup-error" class="form-error" role="alert"></p>
+
+        <button id="setup-submit" class="btn btn-lg btn-block" type="submit">
+          <span class="txt">初始化并进入</span>
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 12h14"/>
+            <path d="m13 5 7 7-7 7"/>
+          </svg>
+        </button>
+      </form>
+    </div>
+  </main>
+
+  <!-- ==================== UNIFIED LOGIN ==================== -->
+  <main id="login" class="auth-page" hidden>
+    <div class="auth-wrapper">
+      <div class="auth-logo">
+        <span class="pb-logo-mark" aria-hidden="true">
+          <svg viewBox="0 0 40 40" width="38" height="38" fill="none">
+            <rect x="2" y="2" width="36" height="36" rx="9" fill="currentColor"/>
+            <path d="M12 15.5C12 13.567 13.567 12 15.5 12H24.5C26.433 12 28 13.567 28 15.5V16.5C28 18.433 26.433 20 24.5 20H15.5C13.567 20 12 18.433 12 16.5V15.5Z" fill="#ffffff"/>
+            <path d="M12 24.5C12 23.672 12.672 23 13.5 23H26.5C27.328 23 28 23.672 28 24.5C28 26.433 26.433 28 24.5 28H15.5C13.567 28 12 26.433 12 24.5Z" fill="#ffffff" opacity="0.65"/>
+          </svg>
+        </span>
+        <span class="auth-brand-text">Conti<strong>nuum</strong></span>
+      </div>
+
+      <h1 class="auth-heading">管理员登录</h1>
+      <p id="login-oauth-banner" class="alert" hidden>完成身份认证后，将继续处理应用的 OAuth 2.1 授权请求。</p>
+
+      <div id="passkey-login-block" class="passkey-login-block" hidden>
+        <button id="passkey-login-btn" type="button" class="btn btn-lg btn-block">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2 18v3c0 .6.4 1 1 1h4v-3h3v-3h2l1.4-1.4a6.5 6.5 0 1 0-4-4Z"/>
+            <circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/>
+          </svg>
+          <span class="txt">使用 Passkey 一键登录</span>
+        </button>
+        <div id="passkey-divider" class="auth-divider"><span>或使用主密码登录</span></div>
+        <div id="passkey-only-footer" class="auth-mfa-links" hidden>
+          <span class="help-block">已开启「仅 Passkey 登录」安全策略</span>
+          <button id="open-recovery-login-btn" type="button" class="link-btn">设备丢失？用恢复码登录</button>
+        </div>
+      </div>
+
+      <form id="recovery-login-form" class="auth-form" method="post" autocomplete="off" hidden>
+        <p class="alert">请输入管理员账号与任一未使用的一次性应急恢复码（使用后立即作废）。</p>
+        <div class="form-field required">
+          <label for="recovery-login-username">管理员账号</label>
+          <input id="recovery-login-username" name="username" type="text" required autocomplete="username" placeholder="owner@local">
+        </div>
+        <div class="form-field required">
+          <label for="recovery-login-code">一次性恢复码</label>
+          <input id="recovery-login-code" name="recoveryCode" class="mono" type="text" required maxlength="32" placeholder="XXXX-XXXX-XXXX-XXXX">
+        </div>
+        <p id="recovery-login-error" class="form-error" role="alert"></p>
+        <button id="recovery-login-submit" class="btn btn-lg btn-block" type="submit">
+          <span class="txt">使用恢复码恢复访问</span>
+        </button>
+        <div class="auth-mfa-links">
+          <button id="recovery-back-btn" type="button" class="link-btn">返回 Passkey 登录</button>
+        </div>
+      </form>
+
+      <form id="login-form" class="auth-form" method="post" autocomplete="off">
+        <div class="form-field required">
+          <label for="login-username">管理员账号</label>
+          <input id="login-username" name="username" type="text" required autocomplete="username" placeholder="owner@local">
+        </div>
+
+        <div class="form-field required">
+          <label for="login-password">主密码</label>
+          <div class="input-wrap">
+            <input id="login-password" name="password" type="password" required autocomplete="current-password" placeholder="输入主密码...">
+            <button id="toggle-password-visibility" type="button" class="input-addon-btn" aria-label="显示或隐藏密码" title="显示/隐藏密码">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/>
+                <circle cx="12" cy="12" r="3"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <p id="login-error" class="form-error" role="alert"></p>
+
+        <button id="login-submit" class="btn btn-lg btn-block" type="submit">
+          <span class="txt">登录</span>
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 12h14"/>
+            <path d="m13 5 7 7-7 7"/>
+          </svg>
+        </button>
+
+        <p class="auth-hint">
+          会话采用 <code>HttpOnly</code> 安全 Cookie 与 <code>CSRF</code> 防护，前端不保存任何静态密钥。
+        </p>
+      </form>
+
+      <form id="mfa-form" class="auth-form" method="post" autocomplete="off" hidden>
+        <p class="alert">请输入身份验证器中的 6 位动态验证码，或切换为一次性恢复码完成登录。</p>
+
+        <div id="mfa-totp-field" class="form-field required">
+          <label for="mfa-totp-code">6 位动态验证码 (TOTP)</label>
+          <input id="mfa-totp-code" name="totpCode" class="mono" type="text" inputmode="numeric" maxlength="8" placeholder="000000" autocomplete="one-time-code">
+        </div>
+
+        <div id="mfa-recovery-field" class="form-field required" hidden>
+          <label for="mfa-recovery-code">一次性恢复码</label>
+          <input id="mfa-recovery-code" name="recoveryCode" class="mono" type="text" maxlength="32" placeholder="XXXX-XXXX-XXXX-XXXX">
+        </div>
+
+        <p id="mfa-error" class="form-error" role="alert"></p>
+
+        <button id="mfa-submit" class="btn btn-lg btn-block" type="submit">
+          <span class="txt">验证并进入</span>
+        </button>
+
+        <div class="auth-mfa-links">
+          <button id="mfa-toggle-mode" type="button" class="link-btn">改用一次性恢复码</button>
+          <button id="mfa-back-btn" type="button" class="link-btn">返回密码登录</button>
+        </div>
+      </form>
+    </div>
+  </main>
+
+  <!-- ==================== OAUTH 2.1 CONSENT SCREEN ==================== -->
+  <main id="consent-page" class="auth-page" hidden>
+    <div class="auth-wrapper consent-wrapper">
+      <div class="auth-logo">
+        <span class="pb-logo-mark" aria-hidden="true">
+          <svg viewBox="0 0 40 40" width="38" height="38" fill="none">
+            <rect x="2" y="2" width="36" height="36" rx="9" fill="currentColor"/>
+            <path d="M12 15.5C12 13.567 13.567 12 15.5 12H24.5C26.433 12 28 13.567 28 15.5V16.5C28 18.433 26.433 20 24.5 20H15.5C13.567 20 12 18.433 12 16.5V15.5Z" fill="#ffffff"/>
+            <path d="M12 24.5C12 23.672 12.672 23 13.5 23H26.5C27.328 23 28 23.672 28 24.5C28 26.433 26.433 28 24.5 28H15.5C13.567 28 12 26.433 12 24.5Z" fill="#ffffff" opacity="0.65"/>
+          </svg>
+        </span>
+        <span class="auth-brand-text">Conti<strong>nuum</strong></span>
+      </div>
+
+      <h1 class="auth-heading">应用授权确认</h1>
+      <p id="consent-lead" class="auth-subheading"></p>
+
+      <div id="consent-details" class="details-grid"></div>
+      <p id="consent-error" class="form-error" role="alert"></p>
+
+      <div class="consent-actions">
+        <button id="consent-deny" type="button" class="btn outline">拒绝授权</button>
+        <button id="consent-approve" type="button" class="btn">批准并登录该应用</button>
+      </div>
+    </div>
+  </main>
+
+  <!-- ==================== MAIN WORKSPACE (Authentic PocketBase v0.43 Shell) ==================== -->
+  <div id="workspace" class="app" hidden>
+    <!-- Top Accent Blue Header (.app-header.accent-surface) -->
+    <header class="app-header accent-surface">
+      <button type="button" class="app-logo" data-page="records" aria-label="Continuum 首页">
+        <svg viewBox="0 0 28 28" width="22" height="22" fill="none" aria-hidden="true">
+          <rect x="1.5" y="1.5" width="25" height="25" rx="6" fill="#ffffff"/>
+          <path d="M7.5 10.5C7.5 9.119 8.619 8 10 8H18C19.381 8 20.5 9.119 20.5 10.5V11.2C20.5 12.581 19.381 13.7 18 13.7H10C8.619 13.7 7.5 12.581 7.5 11.2V10.5Z" fill="#1055c9"/>
+          <path d="M7.5 17.5C7.5 16.837 8.037 16.3 8.7 16.3H19.3C19.963 16.3 20.5 16.837 20.5 17.5C20.5 18.881 19.381 20 18 20H10C8.619 20 7.5 18.881 7.5 17.5Z" fill="#1055c9" opacity="0.6"/>
+        </svg>
+      </button>
+
+      <nav class="app-main-nav" aria-label="主导航">
+        <button type="button" class="app-nav-item" data-page="records">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <ellipse cx="12" cy="5" rx="8" ry="3"/>
+            <path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/>
+            <path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6"/>
+          </svg>
+          <span>Collections</span>
+        </button>
+
+        <button type="button" class="app-nav-item" data-page="apps">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="7" rx="1.5"/>
+            <rect x="14" y="3" width="7" height="7" rx="1.5"/>
+            <rect x="3" y="14" width="7" height="7" rx="1.5"/>
+            <rect x="14" y="14" width="7" height="7" rx="1.5"/>
+          </svg>
+          <span>Apps</span>
+        </button>
+
+        <button type="button" class="app-nav-item" data-page="auth">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/>
+          </svg>
+          <span>Settings</span>
+        </button>
+      </nav>
+
+      <div class="app-header-right">
+        <button id="theme-toggle" type="button" class="header-util-btn" aria-label="切换亮暗主题" title="切换亮暗主题">
+          <svg id="theme-icon-sun" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2"/>
+            <path d="M12 20v2"/>
+            <path d="m4.93 4.93 1.41 1.41"/>
+            <path d="m17.66 17.66 1.41 1.41"/>
+            <path d="M2 12h2"/>
+            <path d="M20 12h2"/>
+            <path d="m6.34 17.66-1.41 1.41"/>
+            <path d="m19.07 4.93-1.41 1.41"/>
+          </svg>
+          <svg id="theme-icon-moon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+          </svg>
+        </button>
+
+        <div class="user-menu-wrap">
+          <button id="user-menu-btn" type="button" class="logged-user-btn" aria-haspopup="menu" aria-expanded="false">
+            <span id="logged-user-name">owner@local</span>
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9"/>
+            </svg>
+          </button>
+          <div id="user-dropdown" class="pb-dropdown" role="menu" hidden>
+            <button id="menu-open-auth" type="button" class="dropdown-item" role="menuitem">账号与安全设置</button>
+            <button id="menu-open-mcp" type="button" class="dropdown-item" role="menuitem">MCP 接入与权限</button>
+            <button id="menu-open-backups" type="button" class="dropdown-item" role="menuitem">备份与恢复</button>
+            <a class="dropdown-item" href="../docs" target="_blank" rel="noopener noreferrer" role="menuitem">OpenAPI 文档</a>
+            <hr class="dropdown-sep">
+            <button id="logout" type="button" class="dropdown-item danger" role="menuitem">退出登录</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Rounded-Top White Page Shell (.page) -->
+    <div class="page">
+      <!-- ==================== COLLECTIONS / RECORDS VIEW ==================== -->
+      <div id="records-page" class="page-split" hidden>
+        <aside class="page-sidebar collections-sidebar" aria-label="数据空间与表">
+          <header class="sidebar-search">
+            <input id="collection-search" type="search" aria-label="筛选数据空间或表" placeholder="搜索数据表..." autocomplete="off">
+            <button id="collections-overview-btn" type="button" class="sidebar-search-icon-btn" title="查看全部记录" aria-label="查看全部记录">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="12 2 2 7 12 12 22 7 12 2"/>
+                <polyline points="2 17 12 22 22 17"/>
+                <polyline points="2 12 12 17 22 12"/>
+              </svg>
+            </button>
+          </header>
+
+          <nav class="sidebar-content">
+            <div id="collections-nav"></div>
+            <button id="sidebar-install-records" type="button" class="btn outline block sidebar-cta">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="12" y1="5" x2="12" y2="19"/>
+                <line x1="5" y1="12" x2="19" y2="12"/>
+              </svg>
+              <span class="txt">接入新表</span>
+            </button>
+          </nav>
+        </aside>
+
+        <main class="page-main">
+          <div class="page-content">
+            <header class="page-header">
+              <nav id="records-breadcrumbs" class="breadcrumbs" aria-label="当前表路径">
+                <span class="breadcrumb-item">Collections</span>
+                <span class="breadcrumb-item">全部记录</span>
+              </nav>
+
+              <div class="header-icon-actions">
+                <button id="schema" type="button" class="btn transparent circle" title="查看表结构 (Schema)" aria-label="表结构" disabled>
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="3"/>
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/>
+                  </svg>
+                </button>
+
+                <button id="records-refresh" type="button" class="btn transparent circle" title="刷新记录 (R)" aria-label="刷新记录">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/>
+                    <polyline points="21 3 21 8 16 8"/>
+                  </svg>
+                </button>
+              </div>
+
+              <div class="btns-group">
+                <a class="btn outline" href="../docs" target="_blank" rel="noopener noreferrer">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="16 18 22 12 16 6"/>
+                    <polyline points="8 6 2 12 8 18"/>
+                  </svg>
+                  <span class="txt">API 预览</span>
+                </a>
+                <button id="new-record-btn" type="button" class="btn">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <line x1="12" y1="5" x2="12" y2="19"/>
+                    <line x1="5" y1="12" x2="19" y2="12"/>
+                  </svg>
+                  <span class="txt">新建记录</span>
+                </button>
+              </div>
+            </header>
+
+            <p id="schema-error" class="alert danger" role="alert"></p>
+
+            <!-- Authentic PocketBase v0.43 Pill Searchbar (Role filter tucked inside left 🔍▾ dropdown) -->
+            <form id="record-search-form" class="searchbar" method="post">
+              <div class="searchbar-dropdown-wrap">
+                <button id="role-filter-trigger" type="button" class="searchbar-addon-btn" aria-haspopup="menu" aria-expanded="false" title="按记录角色筛选">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="11" cy="11" r="8"/>
+                    <path d="m21 21-4.3-4.3"/>
+                  </svg>
+                  <svg class="caret-sm" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="6 9 12 15 18 9"/>
+                  </svg>
+                </button>
+                <div id="role-filter-menu" class="pb-dropdown left" role="menu" hidden>
+                  <div class="dropdown-heading">按记录角色筛选</div>
+                  <button type="button" class="dropdown-item active" data-role-filter="" role="menuitem">全部角色</button>
+                  <button type="button" class="dropdown-item" data-role-filter="fact" role="menuitem">fact · 时间线事实</button>
+                  <button type="button" class="dropdown-item" data-role-filter="entity" role="menuitem">entity · 业务实体</button>
+                  <button type="button" class="dropdown-item" data-role-filter="catalog" role="menuitem">catalog · 内部字典</button>
+                </div>
+              </div>
+
+              <span id="active-role-badge" class="search-role-pill" hidden></span>
+
+              <input id="record-search" type="search" aria-label="搜索记录" placeholder="搜索记录 ID、关键词或字段内容..." autocomplete="off" spellcheck="false">
+              <button id="record-search-clear" type="button" class="btn sm transparent pill" hidden>清除</button>
+              <button id="record-search-submit" type="submit" class="btn sm pill searchbar-submit" hidden>搜索</button>
+            </form>
+
+            <div class="mobile-filters">
+              <select id="domain-filter" aria-label="数据空间"><option value="">全部空间</option></select>
+              <select id="table-filter" aria-label="数据表" disabled><option value="">全部记录</option></select>
+            </div>
+
+            <div id="records-message" class="placeholder-section" role="status"></div>
+
+            <div id="record-scroll" class="page-table-wrapper" tabindex="0" role="region" aria-label="记录列表" hidden>
+              <table id="records-table" class="pb-table" aria-label="记录列表" hidden>
+                <thead><tr id="record-columns"></tr></thead>
+                <tbody id="record-rows"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- PocketBase v0.43 Floating Bulk Action Bar -->
+          <div id="records-bulkbar" class="bulkbar" hidden>
+            <span id="bulkbar-count" class="bulkbar-txt">已选 <strong>0</strong> 条记录</span>
+            <button id="bulkbar-clear" type="button" class="btn sm secondary pill m-r-auto">重置</button>
+            <button id="bulkbar-delete" type="button" class="btn sm pill outline danger">删除</button>
+            <button id="bulkbar-export" type="button" class="btn sm pill">JSON</button>
+          </div>
+
+          <footer class="page-footer">
+            <div class="footer-left">
+              <span id="record-count" class="total-count" aria-live="polite"></span>
+              <span id="realtime-badge" class="realtime-pill" hidden>
+                <span class="realtime-dot" aria-hidden="true"></span>
+                <span>实时</span>
+              </span>
+              <div id="pagination-controls" class="pagination-controls" hidden>
+                <button id="prev" type="button" class="btn xs secondary" disabled>上一页</button>
+                <button id="next" type="button" class="btn xs secondary" disabled>下一页</button>
+              </div>
+            </div>
+            <div class="footer-credits">
+              <a href="../docs" target="_blank" rel="noopener noreferrer">Docs</a>
+              <span class="sep" aria-hidden="true">|</span>
+              <span>Continuum</span>
+            </div>
+          </footer>
+        </main>
+      </div>
+
+      <!-- ==================== APPS VIEW ==================== -->
+      <div id="apps-page" class="page-split" hidden>
+        <aside class="page-sidebar" aria-label="应用分组">
+          <header class="sidebar-search">
+            <input id="app-search" type="search" aria-label="搜索应用" placeholder="搜索应用..." autocomplete="off">
+          </header>
+
+          <nav class="sidebar-content">
+            <details class="nav-group" open>
+              <summary class="nav-group-title">应用状态</summary>
+              <div id="apps-sidebar-nav" class="nav-group-items">
+                <button type="button" class="nav-item active" data-app-filter="all">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="3" y="3" width="7" height="7" rx="1"/>
+                    <rect x="14" y="3" width="7" height="7" rx="1"/>
+                    <rect x="3" y="14" width="7" height="7" rx="1"/>
+                    <rect x="14" y="14" width="7" height="7" rx="1"/>
+                  </svg>
+                  <span class="txt">全部应用</span>
+                  <span id="count-all" class="nav-badge">0</span>
+                </button>
+                <button type="button" class="nav-item" data-app-filter="active">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/>
+                    <polyline points="22 4 12 14.01 9 11.01"/>
+                  </svg>
+                  <span class="txt">已接入</span>
+                  <span id="count-active" class="nav-badge">0</span>
+                </button>
+                <button type="button" class="nav-item" data-app-filter="revoked">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="10"/>
+                    <line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/>
+                  </svg>
+                  <span class="txt">已撤销</span>
+                  <span id="count-revoked" class="nav-badge">0</span>
+                </button>
+              </div>
+            </details>
+
+            <button id="sidebar-install-apps" type="button" class="btn outline block sidebar-cta">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="12" y1="5" x2="12" y2="19"/>
+                <line x1="5" y1="12" x2="19" y2="12"/>
+              </svg>
+              <span class="txt">接入新 App</span>
+            </button>
+          </nav>
+        </aside>
+
+        <main class="page-main">
+          <div class="page-content">
+            <header class="page-header">
+              <nav class="breadcrumbs" aria-label="当前位置">
+                <span class="breadcrumb-item">Apps</span>
+                <span id="apps-breadcrumb-sub" class="breadcrumb-item">全部应用</span>
+              </nav>
+
+              <button id="apps-refresh" type="button" class="btn transparent circle" title="刷新应用列表 (R)" aria-label="刷新应用">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/>
+                  <polyline points="21 3 21 8 16 8"/>
+                </svg>
+              </button>
+
+              <div class="btns-group">
+                <a class="btn outline" href="../.well-known/oauth-authorization-server" target="_blank" rel="noopener noreferrer">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                  </svg>
+                  <span class="txt">OAuth 元数据</span>
+                </a>
+                <button id="install" type="button" class="btn">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <line x1="12" y1="5" x2="12" y2="19"/>
+                    <line x1="5" y1="12" x2="19" y2="12"/>
+                  </svg>
+                  <span class="txt">接入 App</span>
+                </button>
+              </div>
+            </header>
+
+            <p id="apps-error" class="alert danger" role="alert"></p>
+
+            <div class="page-table-wrapper">
+              <table class="pb-table apps-table" aria-label="应用列表">
+                <thead>
+                  <tr>
+                    <th scope="col" class="col-id">App ID</th>
+                    <th scope="col">应用名称</th>
+                    <th scope="col">认证协议</th>
+                    <th scope="col">数据空间</th>
+                    <th scope="col" class="min-width">权限</th>
+                    <th scope="col" class="min-width">隐私级别</th>
+                    <th scope="col" class="min-width">状态</th>
+                    <th scope="col" class="col-meta" aria-label="查看详情"></th>
+                  </tr>
+                </thead>
+                <tbody id="app-rows"></tbody>
+              </table>
+              <div id="app-empty" class="placeholder-section" hidden>
+                <svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+                  <rect x="3" y="3" width="18" height="18" rx="3"/>
+                  <path d="M9 9h6v6H9z"/>
+                </svg>
+                <p>没有匹配的应用。</p>
+              </div>
+            </div>
+          </div>
+
+          <footer class="page-footer">
+            <span id="app-count" class="total-count" aria-live="polite"></span>
+            <div class="footer-credits">
+              <a href="../docs" target="_blank" rel="noopener noreferrer">Docs</a>
+              <span class="sep" aria-hidden="true">|</span>
+              <span>Continuum</span>
+            </div>
+          </footer>
+        </main>
+      </div>
+
+      <!-- ==================== SETTINGS / AUTH & BACKUPS VIEW ==================== -->
+      <div id="auth-page" class="page-split" hidden>
+        <aside class="page-sidebar" aria-label="设置导航">
+          <nav class="sidebar-content">
+            <details class="nav-group" open>
+              <summary class="nav-group-title">身份与认证</summary>
+              <div class="nav-group-items">
+                <button type="button" class="nav-item active" data-auth-tab="overview">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                  </svg>
+                  <span class="txt">账号与双因素</span>
+                </button>
+                <button type="button" class="nav-item" data-auth-tab="passkeys">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M2 18v3c0 .6.4 1 1 1h4v-3h3v-3h2l1.4-1.4a6.5 6.5 0 1 0-4-4Z"/>
+                    <circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/>
+                  </svg>
+                  <span class="txt">Passkeys</span>
+                  <span id="auth-passkey-badge" class="nav-badge">0</span>
+                </button>
+              </div>
+            </details>
+
+            <details class="nav-group" open>
+              <summary class="nav-group-title">AI 记忆接口</summary>
+              <div class="nav-group-items">
+                <button type="button" class="nav-item" data-auth-tab="mcp">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 2v4"/>
+                    <path d="m4.93 4.93 2.83 2.83"/>
+                    <path d="M2 12h4"/>
+                    <path d="m19.07 4.93-2.83 2.83"/>
+                    <path d="M18 12h4"/>
+                    <circle cx="12" cy="12" r="4"/>
+                    <path d="M12 16v6"/>
+                  </svg>
+                  <span class="txt">MCP 接入与权限</span>
+                  <span id="auth-mcp-badge" class="nav-badge">0</span>
+                </button>
+                <button type="button" class="nav-item" data-auth-tab="semantic">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="11" cy="11" r="7"/>
+                    <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                    <path d="M11 8v6"/>
+                    <path d="M8 11h6"/>
+                  </svg>
+                  <span class="txt">语义检索与索引</span>
+                  <span id="auth-semantic-badge" class="nav-badge">—</span>
+                </button>
+              </div>
+            </details>
+
+            <details class="nav-group" open>
+              <summary class="nav-group-title">会话与安全</summary>
+              <div class="nav-group-items">
+                <button type="button" class="nav-item" data-auth-tab="sessions">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="2" y="3" width="20" height="14" rx="2"/>
+                    <line x1="8" y1="21" x2="16" y2="21"/>
+                    <line x1="12" y1="17" x2="12" y2="21"/>
+                  </svg>
+                  <span class="txt">活跃会话与设备</span>
+                  <span id="auth-session-badge" class="nav-badge">0</span>
+                </button>
+                <button type="button" class="nav-item" data-auth-tab="events">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                    <polyline points="14 2 14 8 20 8"/>
+                    <line x1="16" y1="13" x2="8" y2="13"/>
+                    <line x1="16" y1="17" x2="8" y2="17"/>
+                  </svg>
+                  <span class="txt">安全审计日志</span>
+                </button>
+              </div>
+            </details>
+
+            <details class="nav-group" open>
+              <summary class="nav-group-title">数据运维</summary>
+              <div class="nav-group-items">
+                <button type="button" class="nav-item" data-auth-tab="backups">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                    <polyline points="7 10 12 15 17 10"/>
+                    <line x1="12" y1="15" x2="12" y2="3"/>
+                  </svg>
+                  <span class="txt">备份与恢复</span>
+                  <span id="auth-backup-badge" class="nav-badge">0</span>
+                </button>
+              </div>
+            </details>
+
+            <button id="sidebar-add-passkey" type="button" class="btn outline block sidebar-cta">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="12" y1="5" x2="12" y2="19"/>
+                <line x1="5" y1="12" x2="19" y2="12"/>
+              </svg>
+              <span class="txt">绑定 Passkey</span>
+            </button>
+          </nav>
+        </aside>
+
+        <main class="page-main">
+          <div class="page-content">
+            <header class="page-header">
+              <nav class="breadcrumbs" aria-label="设置路径">
+                <span class="breadcrumb-item">Settings</span>
+                <span id="auth-breadcrumb-sub" class="breadcrumb-item">账号与双因素</span>
+              </nav>
+
+              <button id="auth-refresh" type="button" class="btn transparent circle" title="刷新安全状态 (R)" aria-label="刷新安全状态">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/>
+                  <polyline points="21 3 21 8 16 8"/>
+                </svg>
+              </button>
+
+              <div id="auth-header-actions" class="btns-group"></div>
+            </header>
+
+            <p id="auth-error" class="alert danger" role="alert"></p>
+
+            <div id="auth-panel-host" class="settings-scroll"></div>
+          </div>
+
+          <footer class="page-footer">
+            <span id="auth-footer-meta" class="total-count">Unified Auth · WebAuthn + Argon2id + OAuth 2.1 DPoP</span>
+            <div class="footer-credits">
+              <a href="../.well-known/oauth-authorization-server" target="_blank" rel="noopener noreferrer">OAuth Discovery</a>
+              <span class="sep" aria-hidden="true">|</span>
+              <span>Continuum</span>
+            </div>
+          </footer>
+        </main>
+      </div>
+    </div>
+  </div>
+
+  <!-- Floating Bottom-Center Toast -->
+  <div class="toasts-container" aria-live="polite">
+    <div id="notice" class="toast success" role="status" hidden>
+      <span class="toast-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="20 6 9 17 4 12"/>
+        </svg>
+      </span>
+      <span id="notice-text" class="toast-text"></span>
+      <button id="notice-close" type="button" class="toast-close" aria-label="关闭提示">×</button>
+    </div>
+  </div>
+
+  <!-- PocketBase v0.43 720px Right Slide-Over Modal (<dialog>) -->
+  <dialog id="inspector" class="overlay-panel" aria-labelledby="dialog-title">
+    <header class="panel-header">
+      <h2 id="dialog-title" class="panel-title"></h2>
+      <button id="dialog-close" type="button" class="btn transparent circle btn-close" aria-label="关闭">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="18" y1="6" x2="6" y2="18"/>
+          <line x1="6" y1="6" x2="18" y2="18"/>
+        </svg>
+      </button>
+    </header>
+    <div id="dialog-content" class="panel-content"></div>
+    <footer id="dialog-footer" class="panel-footer" hidden></footer>
+  </dialog>
+
+  <!-- Install App Template -->
+  <template id="install-template">
+    <form id="install-form" class="pb-form" method="post">
+      <div class="form-field required">
+        <label for="install-app-id">App ID</label>
+        <input id="install-app-id" name="appId" class="mono" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,63}" title="以字母或数字开头，可包含点、下划线或连字符" placeholder="my-ledger" autocomplete="off" spellcheck="false">
+      </div>
+
+      <div class="form-field">
+        <label for="install-mode">接入方式</label>
+        <div class="select-wrap">
+          <select id="install-mode" name="mode">
+            <option value="existing">复用已有数据空间</option>
+            <option value="manifest">导入接入清单 (JSON)</option>
+          </select>
+          <svg class="select-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="6 9 12 15 18 9"/>
+          </svg>
+        </div>
+      </div>
+
+      <fieldset class="pb-fieldset" data-mode="existing">
+        <div class="form-field required">
+          <label for="install-app-name">应用名称</label>
+          <input id="install-app-name" name="appName" required maxlength="120" placeholder="我的账本" autocomplete="off">
+        </div>
+        <div class="form-field required">
+          <label for="install-domain">数据空间 (Domain)</label>
+          <div class="select-wrap">
+            <select id="install-domain" name="domain" required></select>
+            <svg class="select-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9"/>
+            </svg>
+          </div>
+        </div>
+        <div class="form-field">
+          <label for="install-privacy">可读数据级别</label>
+          <div class="select-wrap">
+            <select id="install-privacy" name="privacy">
+              <option value="0">L0 · 全部级别（含仅限本地）</option>
+              <option value="1" selected>L1 · 受控及汇总数据</option>
+              <option value="2">L2 · 仅汇总数据</option>
+            </select>
+            <svg class="select-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9"/>
+            </svg>
+          </div>
+        </div>
+        <div class="form-field">
+          <label for="install-redirect-uris">OAuth 2.1 回调地址白名单（推荐，每行一个）</label>
+          <textarea id="install-redirect-uris" name="redirectUris" class="mono" rows="3" spellcheck="false" placeholder="http://localhost:3000/callback"></textarea>
+        </div>
+        <div class="form-switch">
+          <input id="install-require-dpop" name="requireDpop" type="checkbox" checked>
+          <label for="install-require-dpop">强制 DPoP (RFC 9449) 设备密钥绑定（推荐）</label>
+        </div>
+        <div class="form-switch">
+          <input id="install-can-write" name="canWrite" type="checkbox" checked>
+          <label for="install-can-write">允许该应用写入与修改记录</label>
+        </div>
+        <div class="form-switch">
+          <input id="install-issue-svc" name="issueServiceToken" type="checkbox">
+          <label for="install-issue-svc">同时签发 30 天限时服务令牌（仅用于无头脚本 / MCP）</label>
+        </div>
+      </fieldset>
+
+      <fieldset class="pb-fieldset" data-mode="manifest" disabled hidden>
+        <div class="form-field">
+          <label for="install-file">从本地 JSON 文件读取</label>
+          <input id="install-file" name="file" type="file" accept="application/json,.json">
+        </div>
+        <div class="form-field required">
+          <label for="install-manifest">接入清单 (JSON)</label>
+          <textarea id="install-manifest" name="manifest" class="mono" rows="12" required spellcheck="false" placeholder='{"name":"我的账本","domain":"ledger","redirect_uris":["http://localhost:3000/callback"],"tables":{...}}'></textarea>
+        </div>
+        <p class="help-block">支持声明 <code>redirect_uris</code>、<code>require_dpop</code>、表结构 JSON Schema 与跨表外键 references。</p>
+      </fieldset>
+
+      <p class="form-error" role="alert"></p>
+    </form>
+  </template>
+
+  <!-- Create Record Template -->
+  <template id="new-record-template">
+    <form id="new-record-form" class="pb-form" method="post">
+      <div class="form-row">
+        <div class="form-field required">
+          <label for="new-rec-domain">数据空间 (Domain)</label>
+          <input id="new-rec-domain" name="domain" class="mono" required maxlength="64" placeholder="ledger" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="form-field required">
+          <label for="new-rec-kind">数据表 (Kind)</label>
+          <input id="new-rec-kind" name="kind" class="mono" required maxlength="64" placeholder="expense" autocomplete="off" spellcheck="false">
+        </div>
+      </div>
+
+      <div class="form-row">
+        <div class="form-field">
+          <label for="new-rec-id">记录 ID（留空自动生成）</label>
+          <input id="new-rec-id" name="entityId" class="mono" maxlength="64" placeholder="自动生成 rec_..." autocomplete="off" spellcheck="false">
+        </div>
+        <div class="form-field">
+          <label for="new-rec-role">记录角色 (Role)</label>
+          <div class="select-wrap">
+            <select id="new-rec-role" name="role">
+              <option value="fact" selected>fact · 时间线事实</option>
+              <option value="entity">entity · 业务实体</option>
+              <option value="catalog">catalog · 内部字典</option>
+            </select>
+            <svg class="select-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9"/>
+            </svg>
+          </div>
+        </div>
+      </div>
+
+      <div class="form-field">
+        <label for="new-rec-summary">摘要 (Summary)</label>
+        <input id="new-rec-summary" name="summary" placeholder="可选，用于跨应用检索与展示..." autocomplete="off">
+      </div>
+
+      <div class="form-field required">
+        <label for="new-rec-data">字段数据 (JSON)</label>
+        <textarea id="new-rec-data" name="data" class="mono" rows="10" required spellcheck="false">{}</textarea>
+      </div>
+
+      <p class="form-error" role="alert"></p>
+    </form>
+  </template>
+</body>
+</html>

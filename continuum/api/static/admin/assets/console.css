@@ -1,0 +1,2534 @@
+/*
+ * Continuum Admin Console — Authentic PocketBase v0.43 Design System
+ * Modeled 1:1 on live PocketBase v0.43.1-dev tokens, layout, light/dark modes, and components.
+ */
+
+:root {
+  color-scheme: light;
+
+  /* Official PocketBase v0.43 Typography */
+  --baseFontFamily: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  --monospaceFontFamily: "IBM Plex Mono", "JetBrains Mono", Consolas, ui-monospace, monospace;
+
+  /* Official PocketBase v0.43 Light Palette */
+  --accentColor: #1055c9;
+  --primaryColor: #25272d;
+  --primaryTxtColor: #ffffff;
+  --primaryAlt1Color: #1c1e23;
+
+  --surfaceColor: #ffffff;
+  --surfaceAlt1Color: #f8f9fa;
+  --surfaceAlt2Color: #e4e8ec;
+  --surfaceAlt3Color: #dce0e5;
+  --surfaceAlt4Color: #d3d9df;
+  --surfaceAlt5Color: #ccd4db;
+
+  --surfaceTxtColor: #25272d;
+  --surfaceTxtHintColor: #687278;
+  --surfaceTxtDisabledColor: #a2a9ae;
+
+  --infoColor: #3376e5;
+  --surfaceInfoColor: color-mix(in srgb, var(--infoColor), #ffffff 82%);
+  --successColor: #22a96d;
+  --surfaceSuccessColor: color-mix(in srgb, var(--successColor), #ffffff 80%);
+  --warningColor: #e57534;
+  --surfaceWarningColor: color-mix(in srgb, var(--warningColor), #ffffff 82%);
+  --dangerColor: #c33751;
+  --surfaceDangerColor: color-mix(in srgb, var(--dangerColor), #ffffff 84%);
+
+  --inputColor: var(--surfaceAlt2Color);
+  --inputFocusColor: var(--surfaceAlt3Color);
+  --inputBorderColor: var(--surfaceAlt4Color);
+
+  --modalOverlayColor: rgba(70, 90, 115, 0.25);
+  --boxShadow: 0px 8px 5px -5px rgba(34, 36, 36, 0.12), 0px 4px 18px rgba(34, 36, 36, 0.08);
+  --leftBoxShadow: -1px 0px 8px 0px rgba(34, 36, 36, 0.12);
+  --dropdownShadow: 0px 8px 24px rgba(34, 36, 36, 0.14);
+
+  /* Official PocketBase v0.43 Scale & Spacing */
+  --fontSize: 14px;
+  --smFontSize: 13px;
+  --xsFontSize: 12px;
+  --lgFontSize: 15px;
+
+  --lineHeight: 22px;
+  --smLineHeight: 16px;
+  --lgLineHeight: 24px;
+
+  --btnHeight: 45px;
+  --smBtnHeight: 35px;
+  --xsBtnHeight: 28px;
+  --lgBtnHeight: 52px;
+
+  --borderRadius: 5px;
+  --lgBorderRadius: 15px;
+  --inputBorderRadius: 5px;
+
+  --spacing: 30px;
+  --smSpacing: 20px;
+  --sidebarSpacing: 15px;
+  --inputPadding: 13px;
+
+  --appHeaderHeight: 38px;
+  --pageSidebarWidth: 240px;
+  --wrapperWidth: 840px;
+
+  --speed: 140ms;
+  --activeSpeed: 70ms;
+
+  accent-color: var(--successColor);
+}
+
+/* Official PocketBase v0.43 Dark Mode */
+[data-color-scheme="dark"] {
+  color-scheme: dark;
+
+  --surfaceColor: #1b1b1b;
+  --surfaceAlt1Color: color-mix(in srgb, var(--surfaceColor), #ffffff 2.5%);
+  --surfaceAlt2Color: color-mix(in srgb, var(--surfaceColor), #ffffff 7%);
+  --surfaceAlt3Color: color-mix(in srgb, var(--surfaceColor), #ffffff 12%);
+  --surfaceAlt4Color: color-mix(in srgb, var(--surfaceColor), #ffffff 16%);
+  --surfaceAlt5Color: color-mix(in srgb, var(--surfaceColor), #ffffff 20%);
+
+  --surfaceTxtColor: #ebebeb;
+  --surfaceTxtHintColor: color-mix(in srgb, var(--surfaceTxtColor), transparent 42%);
+  --surfaceTxtDisabledColor: color-mix(in srgb, var(--surfaceTxtColor), transparent 65%);
+
+  --primaryColor: var(--surfaceAlt4Color);
+  --primaryTxtColor: var(--surfaceTxtColor);
+  --primaryAlt1Color: var(--surfaceAlt5Color);
+
+  --infoColor: #4273bd;
+  --surfaceInfoColor: color-mix(in srgb, var(--infoColor), var(--surfaceColor) 55%);
+  --successColor: #27865d;
+  --surfaceSuccessColor: color-mix(in srgb, var(--successColor), var(--surfaceColor) 55%);
+  --warningColor: #cf4e17;
+  --surfaceWarningColor: color-mix(in srgb, var(--warningColor), var(--surfaceColor) 55%);
+  --dangerColor: #bb303e;
+  --surfaceDangerColor: color-mix(in srgb, var(--dangerColor), var(--surfaceColor) 55%);
+
+  --inputColor: var(--surfaceAlt2Color);
+  --inputFocusColor: var(--surfaceAlt3Color);
+  --inputBorderColor: var(--surfaceAlt4Color);
+
+  --modalOverlayColor: rgba(18, 18, 18, 0.55);
+  --boxShadow: 0px 8px 18px rgba(0, 0, 0, 0.45);
+  --leftBoxShadow: -1px 0px 12px rgba(0, 0, 0, 0.45);
+  --dropdownShadow: 0px 10px 28px rgba(0, 0, 0, 0.5);
+}
+
+/* ==========================================================================
+   Reset & Scrollbars
+   ========================================================================== */
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--surfaceAlt3Color) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--surfaceAlt3Color);
+  border-radius: 99px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--surfaceAlt4Color);
+}
+
+@keyframes pbSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.is-spinning svg {
+  animation: pbSpin 650ms linear infinite;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html, body {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  font-family: var(--baseFontFamily);
+  font-size: var(--fontSize);
+  line-height: var(--lineHeight);
+  color: var(--surfaceTxtColor);
+  background: var(--surfaceColor);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+h1, h2, h3, h4, h5, h6, p, dl, dd, dt, pre, fieldset {
+  margin: 0;
+}
+
+button, input, select, textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  outline: 0;
+  border: 0;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+button:disabled, select:disabled {
+  cursor: default;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+code, pre, .mono {
+  font-family: var(--monospaceFontFamily);
+  font-size: 0.94em;
+}
+
+code {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: var(--borderRadius);
+  background: var(--surfaceAlt2Color);
+  color: var(--surfaceTxtColor);
+}
+
+:focus-visible {
+  outline: 2px solid var(--surfaceAlt4Color);
+  outline-offset: 2px;
+}
+
+.m-r-auto {
+  margin-right: auto;
+}
+
+/* ==========================================================================
+   Official PocketBase v0.43 Buttons (.btn)
+   ========================================================================== */
+
+.btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  gap: 8px;
+  min-width: var(--btnHeight);
+  min-height: var(--btnHeight);
+  padding: 5px 18px;
+  border: 0;
+  border-radius: var(--borderRadius);
+  background: var(--primaryColor);
+  color: var(--primaryTxtColor);
+  font-weight: 700;
+  font-size: var(--fontSize);
+  line-height: 1;
+  text-align: center;
+  white-space: nowrap;
+  user-select: none;
+  transition: background var(--speed), color var(--speed), border-color var(--speed), opacity var(--speed), transform var(--activeSpeed);
+}
+
+.btn:hover:not(:disabled),
+.btn:focus-visible:not(:disabled) {
+  background: var(--primaryAlt1Color);
+  opacity: 0.94;
+}
+
+.btn:active:not(:disabled) {
+  transform: translateY(0.5px);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.btn.outline,
+.btn.btn-outline {
+  background: var(--surfaceColor);
+  color: var(--surfaceTxtColor);
+  border: 2px solid var(--primaryColor);
+  padding-left: 16px;
+  padding-right: 16px;
+}
+
+.btn.outline:hover:not(:disabled),
+.btn.btn-outline:hover:not(:disabled),
+.btn.outline:focus-visible:not(:disabled),
+.btn.btn-outline:focus-visible:not(:disabled) {
+  opacity: 1;
+  background: var(--surfaceAlt1Color);
+}
+
+.btn.secondary,
+.btn.btn-secondary {
+  background: var(--surfaceAlt2Color);
+  color: var(--surfaceTxtColor);
+  font-weight: 600;
+}
+
+.btn.secondary:hover:not(:disabled),
+.btn.btn-secondary:hover:not(:disabled) {
+  opacity: 1;
+  background: var(--surfaceAlt3Color);
+}
+
+.btn.transparent,
+.btn.btn-transparent {
+  background: transparent;
+  color: var(--surfaceTxtHintColor);
+  font-weight: 600;
+}
+
+.btn.transparent:hover:not(:disabled),
+.btn.btn-transparent:hover:not(:disabled) {
+  opacity: 1;
+  color: var(--surfaceTxtColor);
+  background: var(--surfaceAlt2Color);
+}
+
+.btn.danger,
+.btn.btn-danger {
+  background: var(--dangerColor);
+  color: #ffffff;
+}
+
+.btn.danger:hover:not(:disabled),
+.btn.btn-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--dangerColor), #000000 10%);
+}
+
+.btn.outline.danger,
+.btn.btn-danger-outline {
+  background: var(--surfaceColor);
+  color: var(--dangerColor);
+  border: 2px solid var(--dangerColor);
+}
+
+.btn.outline.danger:hover:not(:disabled),
+.btn.btn-danger-outline:hover:not(:disabled) {
+  background: var(--surfaceDangerColor);
+  opacity: 1;
+}
+
+.btn.sm,
+.btn.btn-sm {
+  min-width: var(--smBtnHeight);
+  min-height: var(--smBtnHeight);
+  padding: 4px 13px;
+  font-size: var(--smFontSize);
+  font-weight: 600;
+}
+
+.btn.xs {
+  min-width: var(--xsBtnHeight);
+  min-height: var(--xsBtnHeight);
+  padding: 3px 10px;
+  font-size: var(--xsFontSize);
+  font-weight: 600;
+}
+
+.btn.btn-lg {
+  min-height: var(--lgBtnHeight);
+  padding: 8px 22px;
+  font-size: var(--lgFontSize);
+}
+
+.btn.block,
+.btn.btn-block {
+  width: 100%;
+}
+
+.btn.btn-expanded {
+  min-width: 144px;
+}
+
+.btn.circle,
+.btn.btn-circle {
+  width: var(--btnHeight);
+  height: var(--btnHeight);
+  min-width: var(--btnHeight);
+  min-height: var(--btnHeight);
+  padding: 0;
+  border-radius: 50%;
+}
+
+.btn.pill,
+.btn.btn-pill {
+  border-radius: 50px;
+}
+
+.btns-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+/* ==========================================================================
+   Official PocketBase v0.43 Top Blue Header + Rounded White Page Shell
+   ========================================================================== */
+
+.app {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--accentColor);
+}
+
+.app-header {
+  position: relative;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: var(--appHeaderHeight);
+  min-height: var(--appHeaderHeight);
+  padding: 2px 10px;
+  background: var(--accentColor);
+  color: #ffffff;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.app-logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--borderRadius);
+  flex-shrink: 0;
+  transition: opacity var(--speed);
+}
+
+.app-logo:hover {
+  opacity: 0.88;
+}
+
+.app-main-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.app-nav-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: var(--borderRadius);
+  font-size: var(--smFontSize);
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.84);
+  transition: background var(--speed), color var(--speed);
+}
+
+.app-nav-item:hover,
+.app-nav-item:focus-visible {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.12);
+  outline: 0;
+}
+
+.app-nav-item[aria-current="page"] {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.app-header-right {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.header-util-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 26px;
+  border-radius: var(--borderRadius);
+  color: rgba(255, 255, 255, 0.88);
+  transition: background var(--speed), color var(--speed);
+}
+
+.header-util-btn:hover,
+.header-util-btn:focus-visible {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.15);
+  outline: 0;
+}
+
+.user-menu-wrap {
+  position: relative;
+}
+
+.logged-user-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: var(--borderRadius);
+  font-size: var(--smFontSize);
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.92);
+  transition: background var(--speed), color var(--speed);
+}
+
+.logged-user-btn:hover,
+.logged-user-btn:focus-visible {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.15);
+  outline: 0;
+}
+
+/* PocketBase Popover Dropdown (.pb-dropdown) */
+.pb-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 60;
+  min-width: 196px;
+  padding: 6px;
+  border-radius: var(--borderRadius);
+  background: var(--surfaceColor);
+  color: var(--surfaceTxtColor);
+  border: 1px solid var(--surfaceAlt3Color);
+  box-shadow: var(--dropdownShadow);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pb-dropdown.left {
+  right: auto;
+  left: 0;
+}
+
+.dropdown-heading {
+  padding: 6px 10px 4px;
+  font-size: var(--xsFontSize);
+  font-weight: 700;
+  color: var(--surfaceTxtHintColor);
+}
+
+.dropdown-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: var(--borderRadius);
+  font-size: var(--smFontSize);
+  font-weight: 500;
+  color: var(--surfaceTxtColor);
+  text-align: left;
+  transition: background var(--speed), color var(--speed);
+}
+
+.dropdown-item:hover,
+.dropdown-item:focus-visible {
+  background: var(--surfaceAlt2Color);
+  outline: 0;
+}
+
+.dropdown-item.active {
+  background: var(--surfaceAlt2Color);
+  font-weight: 700;
+}
+
+.dropdown-item.danger {
+  color: var(--dangerColor);
+}
+
+.dropdown-item.danger:hover {
+  background: var(--surfaceDangerColor);
+}
+
+.dropdown-sep {
+  border: 0;
+  border-top: 1px solid var(--surfaceAlt2Color);
+  margin: 4px 0;
+}
+
+/* Rounded-Top Main Page Container (.page) */
+.page {
+  position: relative;
+  z-index: 1;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  background: var(--surfaceColor);
+  border-radius: var(--lgBorderRadius) var(--lgBorderRadius) 0 0;
+  overflow: hidden;
+}
+
+.page-split {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* ==========================================================================
+   Left Sidebar (.page-sidebar — 240px, #f8f9fa)
+   ========================================================================== */
+
+.page-sidebar {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  width: var(--pageSidebarWidth);
+  height: 100%;
+  background: var(--surfaceAlt1Color);
+  border-right: 1px solid var(--surfaceAlt2Color);
+  user-select: none;
+}
+
+.sidebar-search {
+  display: flex;
+  align-items: center;
+  min-height: 50px;
+  padding: 0 10px 0 15px;
+  border-bottom: 1px solid var(--surfaceAlt2Color);
+  flex-shrink: 0;
+  gap: 4px;
+}
+
+.sidebar-search input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 38px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font-size: var(--fontSize);
+  color: var(--surfaceTxtColor);
+}
+
+.sidebar-search input::placeholder {
+  color: var(--surfaceTxtDisabledColor);
+}
+
+.sidebar-search-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--borderRadius);
+  color: var(--surfaceTxtHintColor);
+  flex-shrink: 0;
+  transition: background var(--speed), color var(--speed);
+}
+
+.sidebar-search-icon-btn:hover {
+  background: var(--surfaceAlt2Color);
+  color: var(--surfaceTxtColor);
+}
+
+.sidebar-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--sidebarSpacing);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.nav-group {
+  display: block;
+  margin-bottom: 6px;
+}
+
+.nav-group-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 2px 8px;
+  font-size: var(--xsFontSize);
+  font-weight: 700;
+  color: var(--surfaceTxtHintColor);
+  cursor: pointer;
+  list-style: none;
+}
+
+.nav-group-title::-webkit-details-marker {
+  display: none;
+}
+
+.nav-group-title::after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-right: 1.6px solid currentColor;
+  border-bottom: 1.6px solid currentColor;
+  transform: rotate(-45deg);
+  opacity: 0.65;
+  margin-left: 3px;
+  transition: transform var(--speed);
+}
+
+.nav-group[open] > .nav-group-title::after {
+  transform: rotate(45deg) translateY(-1px);
+  opacity: 0;
+}
+
+.nav-group:hover > .nav-group-title::after {
+  opacity: 0.65;
+}
+
+.nav-group-items {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: var(--btnHeight);
+  padding: 5px 10px;
+  border-radius: var(--borderRadius);
+  color: var(--surfaceTxtHintColor);
+  font-size: var(--lgFontSize);
+  font-weight: 400;
+  text-align: left;
+  transition: background var(--speed), color var(--speed);
+}
+
+.nav-item svg {
+  flex-shrink: 0;
+  opacity: 0.8;
+}
+
+.nav-item .txt {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nav-item:hover,
+.nav-item:focus-visible {
+  background: var(--surfaceAlt2Color);
+  color: var(--surfaceTxtColor);
+  outline: 0;
+}
+
+.nav-item.active {
+  background: var(--surfaceAlt2Color);
+  color: var(--surfaceTxtColor);
+  font-weight: 500;
+}
+
+.nav-item.active svg {
+  opacity: 1;
+}
+
+.nav-badge {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: var(--borderRadius);
+  font-size: var(--xsFontSize);
+  font-family: var(--monospaceFontFamily);
+  color: var(--surfaceTxtHintColor);
+  background: var(--surfaceAlt3Color);
+}
+
+.sidebar-cta {
+  margin-top: 12px;
+}
+
+.sidebar-empty {
+  padding: 16px 6px;
+  font-size: var(--smFontSize);
+  color: var(--surfaceTxtDisabledColor);
+  text-align: center;
+}
+
+/* ==========================================================================
+   Main Workspace Column (.page-main + .page-content — Pure White)
+   ========================================================================== */
+
+.page-main {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--surfaceColor);
+}
+
+.page-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: var(--spacing) var(--spacing) 0;
+  overflow: hidden;
+  background: var(--surfaceColor);
+}
+
+/* Page Header (.page-header — 45px tall) */
+.page-header {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 8px;
+  min-height: var(--btnHeight);
+  margin: -10px 0 20px;
+}
+
+.breadcrumbs {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  color: var(--surfaceTxtHintColor);
+}
+
+.breadcrumb-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 18px;
+  line-height: 22px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.breadcrumb-item + .breadcrumb-item::before {
+  content: "/";
+  color: var(--surfaceTxtDisabledColor);
+  font-weight: 400;
+  user-select: none;
+}
+
+.breadcrumb-item:last-child {
+  color: var(--surfaceTxtColor);
+}
+
+.breadcrumb-link {
+  color: var(--surfaceTxtHintColor);
+  padding: 3px 6px;
+  margin: -3px -6px;
+  border-radius: var(--borderRadius);
+  transition: background var(--speed), color var(--speed);
+}
+
+.breadcrumb-link:hover,
+.breadcrumb-link:focus-visible {
+  color: var(--surfaceTxtColor);
+  background: var(--surfaceAlt2Color);
+}
+
+.header-icon-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 4px;
+}
+
+.page-header .btns-group {
+  margin-left: auto;
+}
+
+/* ==========================================================================
+   PocketBase v0.43 Pill Searchbar (.searchbar — 45px, #e4e8ec, 30px radius)
+   ========================================================================== */
+
+.searchbar {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  width: 100%;
+  min-height: var(--btnHeight);
+  padding: 4px 6px 4px 8px;
+  margin-bottom: 20px;
+  gap: 6px;
+  border-radius: 30px;
+  background: var(--inputColor);
+  color: var(--surfaceTxtHintColor);
+  transition: background var(--speed), color var(--speed);
+}
+
+.searchbar:focus-within {
+  background: var(--inputFocusColor);
+  color: var(--surfaceTxtColor);
+}
+
+.searchbar-dropdown-wrap {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.searchbar-addon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 35px;
+  padding: 0 10px;
+  border-radius: 24px;
+  color: var(--surfaceTxtHintColor);
+  transition: background var(--speed), color var(--speed);
+}
+
+.searchbar-addon-btn:hover,
+.searchbar-addon-btn:focus-visible,
+.searchbar-addon-btn.has-filter {
+  background: var(--surfaceAlt3Color);
+  color: var(--surfaceTxtColor);
+}
+
+.searchbar-addon-btn .caret-sm {
+  opacity: 0.7;
+}
+
+.search-role-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 25px;
+  padding: 0 9px;
+  border-radius: 20px;
+  background: var(--surfaceColor);
+  color: var(--surfaceTxtColor);
+  font-size: var(--xsFontSize);
+  font-weight: 700;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background var(--speed);
+}
+
+.search-role-pill:hover {
+  background: var(--surfaceAlt3Color);
+}
+
+.searchbar input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  height: 35px;
+  padding-left: 4px;
+  font-family: var(--monospaceFontFamily);
+  font-size: var(--fontSize);
+  color: var(--surfaceTxtColor);
+}
+
+.searchbar input::placeholder {
+  font-family: var(--baseFontFamily);
+  color: var(--surfaceTxtDisabledColor);
+}
+
+.searchbar-submit {
+  padding-left: 16px;
+  padding-right: 16px;
+}
+
+.mobile-filters {
+  display: none;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.mobile-filters select {
+  flex: 1 1 0;
+  min-height: 38px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--borderRadius);
+  background: var(--inputColor);
+  color: var(--surfaceTxtColor);
+}
+
+/* Alert Banner */
+.alert {
+  flex-shrink: 0;
+  margin-bottom: 16px;
+  padding: 12px 16px;
+  border-radius: var(--borderRadius);
+  border: 1px solid var(--surfaceAlt3Color);
+  background: var(--surfaceAlt1Color);
+  color: var(--surfaceTxtColor);
+  font-size: var(--smFontSize);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.alert.danger {
+  border-color: color-mix(in srgb, var(--dangerColor), transparent 55%);
+  background: var(--surfaceDangerColor);
+  color: var(--surfaceTxtColor);
+}
+
+.alert:empty {
+  display: none;
+}
+
+/* ==========================================================================
+   Full-Bleed White Data Table (.page-table-wrapper + .pb-table)
+   ========================================================================== */
+
+.page-table-wrapper {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  margin-left: calc(-1 * var(--spacing));
+  margin-right: calc(-1 * var(--spacing));
+  background: var(--surfaceColor);
+  transition: opacity 130ms ease;
+}
+
+.page-table-wrapper.is-loading {
+  opacity: 0.52;
+  pointer-events: none;
+}
+
+.pb-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  text-align: left;
+  min-width: 680px;
+}
+
+.pb-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  height: var(--btnHeight);
+  padding: 10px 13px;
+  background: var(--surfaceColor);
+  color: var(--surfaceTxtHintColor);
+  font-size: 13.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  border-top: 1px solid var(--surfaceAlt2Color);
+  border-bottom: 1px solid var(--surfaceAlt2Color);
+  user-select: none;
+}
+
+.pb-table thead th:first-child,
+.pb-table tbody td:first-child {
+  padding-left: var(--spacing);
+}
+
+.pb-table thead th:last-child,
+.pb-table tbody td:last-child {
+  padding-right: var(--spacing);
+}
+
+.col-header-inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.col-header-inner svg {
+  opacity: 0.72;
+  flex-shrink: 0;
+}
+
+.col-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  margin: -4px -8px;
+  border-radius: var(--borderRadius);
+  color: inherit;
+  font-weight: 700;
+  transition: background var(--speed), color var(--speed);
+}
+
+.col-sort-btn svg {
+  opacity: 0.72;
+  flex-shrink: 0;
+}
+
+.col-sort-btn:hover,
+.col-sort-btn:focus-visible {
+  background: var(--surfaceAlt2Color);
+  color: var(--surfaceTxtColor);
+}
+
+.col-sort-btn.is-sorted {
+  color: var(--surfaceTxtColor);
+}
+
+.sort-indicator {
+  font-size: 11px;
+  margin-left: 1px;
+}
+
+/* Sticky Left Bulk Checkbox Column + Official 20px Green Checkbox */
+.pb-table th.col-check,
+.pb-table td.col-check {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  width: 62px;
+  padding-right: 10px;
+  background: inherit;
+}
+
+.pb-table thead th.col-check {
+  z-index: 4;
+  background: var(--surfaceColor);
+}
+
+.pb-checkbox {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  border-radius: 4px;
+  border: 2px solid var(--surfaceAlt3Color);
+  background: var(--surfaceColor);
+  cursor: pointer;
+  vertical-align: middle;
+  transition: background var(--activeSpeed), border-color var(--activeSpeed);
+}
+
+.pb-checkbox:hover {
+  border-color: var(--surfaceAlt4Color);
+}
+
+.pb-checkbox:checked,
+.pb-checkbox:indeterminate {
+  background: var(--successColor);
+  border-color: var(--successColor);
+}
+
+.pb-checkbox:checked::after {
+  content: "";
+  width: 5.5px;
+  height: 10px;
+  border: solid #ffffff;
+  border-width: 0 2.2px 2.2px 0;
+  transform: rotate(45deg) translate(-0.5px, -0.5px);
+}
+
+.pb-checkbox:indeterminate::after {
+  content: "";
+  width: 10px;
+  height: 2.2px;
+  background: #ffffff;
+  border-radius: 1px;
+}
+
+.pb-table tbody tr {
+  background: var(--surfaceColor);
+  cursor: pointer;
+  transition: background var(--speed);
+}
+
+.pb-table tbody td {
+  height: 59px;
+  padding: 10px 13px;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--surfaceAlt2Color);
+  background: inherit;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pb-table tbody tr:hover {
+  background: var(--surfaceAlt1Color);
+}
+
+.pb-table tbody tr.is-checked {
+  background: var(--surfaceAlt1Color);
+}
+
+.pb-table tbody tr.is-active {
+  background: var(--surfaceAlt2Color);
+}
+
+.pb-table th.min-width,
+.pb-table td.min-width {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.pb-table th.col-id,
+.pb-table td.col-id {
+  width: 1%;
+  white-space: nowrap;
+}
+
+/* Sticky Right Meta Arrow Column */
+.pb-table th.col-meta,
+.pb-table td.col-meta {
+  position: sticky;
+  right: 0;
+  z-index: 2;
+  width: 60px;
+  text-align: right;
+  color: var(--surfaceTxtDisabledColor);
+  background: inherit;
+}
+
+.pb-table thead th.col-meta {
+  z-index: 4;
+  background: var(--surfaceColor);
+}
+
+.row-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--surfaceTxtDisabledColor);
+  transition: transform var(--speed), color var(--speed);
+}
+
+.pb-table tbody tr:hover .row-arrow {
+  color: var(--surfaceTxtColor);
+  transform: translateX(3px);
+}
+
+/* ==========================================================================
+   Official PocketBase v0.43 Floating Bulkbar (.bulkbar)
+   ========================================================================== */
+
+.bulkbar {
+  position: absolute;
+  z-index: 25;
+  left: 50%;
+  bottom: 54px;
+  transform: translateX(-50%);
+  width: 450px;
+  max-width: calc(100% - 32px);
+  min-height: var(--lgBtnHeight);
+  padding: 6px 14px 6px 20px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-radius: 50px;
+  background: var(--surfaceColor);
+  border: 1px solid var(--surfaceAlt3Color);
+  box-shadow: var(--boxShadow);
+  white-space: nowrap;
+  animation: pbToastIn 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.bulkbar-txt {
+  font-size: var(--fontSize);
+  color: var(--surfaceTxtColor);
+}
+
+/* ==========================================================================
+   Official PocketBase v0.43 Labels / Pills (.label)
+   ========================================================================== */
+
+.label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 25px;
+  padding: 0 8px;
+  border-radius: var(--borderRadius);
+  background: var(--surfaceAlt3Color);
+  color: var(--surfaceTxtColor);
+  font-size: var(--smFontSize);
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.label-id {
+  font-family: var(--monospaceFontFamily);
+  font-size: 13px;
+  background: var(--surfaceAlt3Color);
+  color: var(--surfaceTxtColor);
+}
+
+/* PocketBase Signature ID Pill with Inline Left Copy Icon */
+.id-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 25px;
+  max-width: 100%;
+  padding: 0 8px 0 5px;
+  border-radius: var(--borderRadius);
+  background: var(--surfaceAlt3Color);
+  color: var(--surfaceTxtColor);
+  font-family: var(--monospaceFontFamily);
+  font-size: 13px;
+  line-height: 1;
+}
+
+.id-pill-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.copy-inline-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 3px;
+  color: var(--surfaceTxtHintColor);
+  flex-shrink: 0;
+  transition: color var(--speed), background var(--speed);
+}
+
+.copy-inline-btn:hover {
+  color: var(--surfaceTxtColor);
+  background: var(--surfaceAlt4Color);
+}
+
+.copy-inline-btn.copied {
+  color: var(--successColor);
+}
+
+.label-success {
+  background: var(--surfaceSuccessColor);
+  color: var(--surfaceTxtColor);
+}
+
+.label-info {
+  background: var(--surfaceInfoColor);
+  color: var(--surfaceTxtColor);
+}
+
+.label-warning {
+  background: var(--surfaceWarningColor);
+  color: var(--surfaceTxtColor);
+}
+
+.label-danger {
+  background: var(--surfaceDangerColor);
+  color: var(--surfaceTxtColor);
+}
+
+.label-muted {
+  background: var(--surfaceAlt3Color);
+  color: var(--surfaceTxtHintColor);
+}
+
+.cell-primary {
+  font-weight: 600;
+  color: var(--surfaceTxtColor);
+}
+
+.cell-muted {
+  color: var(--surfaceTxtDisabledColor);
+}
+
+.cell-date {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.cell-date .date-time {
+  font-size: var(--xsFontSize);
+  color: var(--surfaceTxtHintColor);
+}
+
+/* Placeholder / Empty State */
+.placeholder-section {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 64px 24px;
+  text-align: center;
+  color: var(--surfaceTxtHintColor);
+}
+
+.placeholder-section svg {
+  opacity: 0.32;
+}
+
+.placeholder-section:empty {
+  display: none;
+}
+
+.placeholder-section.error {
+  color: var(--dangerColor);
+}
+
+/* ==========================================================================
+   Page Footer (.page-footer — Clean 36px PocketBase Hairline Bar)
+   ========================================================================== */
+
+.page-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+  gap: 16px;
+  min-height: 36px;
+  padding: 8px var(--spacing);
+  background: var(--surfaceColor);
+  box-shadow: 0px -1px 0px 0px var(--surfaceAlt2Color);
+  color: var(--surfaceTxtHintColor);
+  font-size: var(--smFontSize);
+}
+
+.footer-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.total-count {
+  color: var(--surfaceTxtHintColor);
+}
+
+.realtime-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--xsFontSize);
+  color: var(--surfaceTxtHintColor);
+}
+
+.realtime-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--successColor);
+}
+
+.pagination-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 6px;
+}
+
+.footer-credits {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--surfaceTxtHintColor);
+  font-size: var(--smFontSize);
+}
+
+.footer-credits a:hover {
+  color: var(--surfaceTxtColor);
+}
+
+.footer-credits .sep {
+  opacity: 0.4;
+}
+
+/* ==========================================================================
+   Official PocketBase v0.43 Filled Form Fields (.form-field) & Switches
+   ========================================================================== */
+
+.pb-form,
+.pb-fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  border: 0;
+  padding: 0;
+}
+
+.form-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.form-row-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.form-field {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--inputBorderRadius);
+  background: var(--inputColor);
+  transition: background var(--speed);
+}
+
+.form-field:focus-within {
+  background: var(--inputFocusColor);
+}
+
+.form-field label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  padding: 9px var(--inputPadding) 1px;
+  font-size: var(--smFontSize);
+  font-weight: 700;
+  color: var(--surfaceTxtHintColor);
+}
+
+.form-field.required > label::after {
+  content: "*";
+  color: var(--dangerColor);
+  margin-left: 2px;
+}
+
+.form-field input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+.form-field textarea,
+.form-field select {
+  width: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  padding: 3px var(--inputPadding) 10px;
+  font-size: var(--fontSize);
+  color: var(--surfaceTxtColor);
+  line-height: 22px;
+}
+
+.form-field input::placeholder,
+.form-field textarea::placeholder {
+  color: var(--surfaceTxtDisabledColor);
+}
+
+.form-field input[type="file"] {
+  padding: 6px var(--inputPadding) 11px;
+  font-size: var(--smFontSize);
+  color: var(--surfaceTxtColor);
+}
+
+.form-field textarea {
+  resize: vertical;
+  min-height: 82px;
+}
+
+.form-field.readonly-tile {
+  padding: 9px var(--inputPadding) 11px;
+  gap: 4px;
+}
+
+.readonly-tile-label {
+  font-size: var(--smFontSize);
+  font-weight: 700;
+  color: var(--surfaceTxtHintColor);
+}
+
+.readonly-tile-value {
+  font-size: var(--fontSize);
+  font-weight: 600;
+  color: var(--surfaceTxtColor);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.select-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.form-field select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 34px;
+  cursor: pointer;
+}
+
+.form-field select::picker-icon {
+  display: none;
+}
+
+.select-chevron {
+  position: absolute;
+  right: 11px;
+  top: 50%;
+  transform: translateY(-60%);
+  pointer-events: none;
+  color: var(--surfaceTxtHintColor);
+}
+
+.input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.input-wrap input {
+  padding-right: 40px;
+}
+
+.input-addon-btn {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-58%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--borderRadius);
+  color: var(--surfaceTxtHintColor);
+}
+
+.input-addon-btn:hover {
+  color: var(--surfaceTxtColor);
+  background: var(--surfaceAlt3Color);
+}
+
+/* Official PocketBase Toggle Switch */
+.form-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.form-switch input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 40px;
+  height: 22px;
+  margin: 0;
+  border-radius: 30px;
+  background: var(--surfaceAlt3Color);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background var(--speed);
+}
+
+.form-switch input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--surfaceColor);
+  transition: transform var(--speed);
+}
+
+.form-switch input[type="checkbox"]:checked {
+  background: var(--successColor);
+}
+
+.form-switch input[type="checkbox"]:checked::after {
+  transform: translateX(18px);
+}
+
+.form-switch input[type="checkbox"]:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.form-switch label {
+  font-size: var(--fontSize);
+  color: var(--surfaceTxtColor);
+  cursor: pointer;
+}
+
+.form-error {
+  color: var(--dangerColor);
+  font-size: var(--smFontSize);
+  white-space: pre-line;
+}
+
+.form-error:empty {
+  display: none;
+}
+
+.help-block {
+  font-size: var(--smFontSize);
+  color: var(--surfaceTxtHintColor);
+  line-height: 1.5;
+}
+
+/* ==========================================================================
+   Settings View — Centered 840px Wrapper & Official Stacked Accordions
+   ========================================================================== */
+
+.settings-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-bottom: 40px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+}
+
+.settings-wrapper {
+  width: 100%;
+  max-width: var(--wrapperWidth);
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.settings-wrapper.wide {
+  max-width: 1140px;
+}
+
+.accordions {
+  border: 1px solid var(--surfaceAlt3Color);
+  border-radius: var(--borderRadius);
+  background: var(--surfaceColor);
+  overflow: hidden;
+}
+
+.accordion {
+  border-bottom: 1px solid var(--surfaceAlt2Color);
+}
+
+.accordion:last-child {
+  border-bottom: 0;
+}
+
+.accordion > summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: var(--lgBtnHeight);
+  padding: 10px 20px;
+  background: var(--surfaceColor);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  transition: background var(--speed);
+}
+
+.accordion > summary::-webkit-details-marker {
+  display: none;
+}
+
+.accordion > summary:hover {
+  background: var(--surfaceAlt1Color);
+}
+
+.accordion-icon {
+  color: var(--surfaceTxtHintColor);
+  flex-shrink: 0;
+}
+
+.accordion-title {
+  flex: 1 1 auto;
+  font-size: var(--fontSize);
+  font-weight: 500;
+  color: var(--surfaceTxtColor);
+}
+
+.accordion-chevron {
+  color: var(--surfaceTxtHintColor);
+  flex-shrink: 0;
+  transition: transform var(--speed);
+}
+
+.accordion[open] > summary .accordion-chevron {
+  transform: rotate(180deg);
+}
+
+.accordion-body {
+  padding: 18px 20px 20px;
+  background: var(--surfaceAlt1Color);
+  border-top: 1px solid var(--surfaceAlt2Color);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.accordion-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.table-card-block {
+  background: var(--surfaceColor);
+  border: 1px solid var(--surfaceAlt3Color);
+  border-radius: var(--borderRadius);
+  overflow: hidden;
+}
+
+.table-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px;
+  background: var(--surfaceAlt1Color);
+  border-bottom: 1px solid var(--surfaceAlt2Color);
+}
+
+.table-card-title {
+  font-size: var(--lgFontSize);
+  font-weight: 600;
+  color: var(--surfaceTxtColor);
+}
+
+.table-card-desc {
+  font-size: var(--smFontSize);
+  color: var(--surfaceTxtHintColor);
+  margin-top: 2px;
+}
+
+.table-card-scroll {
+  overflow-x: auto;
+}
+
+.table-card-block .pb-table {
+  min-width: 580px;
+}
+
+.table-card-block .pb-table thead th,
+.table-card-block .pb-table tbody td {
+  padding: 10px 10px;
+}
+
+.table-card-block .pb-table tbody td {
+  max-width: 210px;
+}
+
+.table-card-block .pb-table thead th {
+  border-top: 0;
+}
+
+.table-card-block .pb-table thead th:first-child,
+.table-card-block .pb-table tbody td:first-child {
+  padding-left: 20px;
+}
+
+.table-card-block .pb-table thead th:last-child,
+.table-card-block .pb-table tbody td:last-child {
+  padding-right: 20px;
+}
+
+.table-card-block td.col-backup-name {
+  max-width: 400px;
+}
+
+.table-card-block td.col-backup-name .label-id {
+  font-size: 12.5px;
+}
+
+.pb-table tbody tr.no-click {
+  cursor: default;
+}
+
+.inline-action-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.semantic-card-body {
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.semantic-query-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 180px auto;
+  gap: 10px;
+  align-items: stretch;
+}
+
+.semantic-chips-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 720px) {
+  .semantic-query-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+.totp-secret-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 15px;
+  border-radius: var(--borderRadius);
+  background: var(--surfaceColor);
+  border: 1px solid var(--surfaceAlt3Color);
+}
+
+.totp-secret-code {
+  font-family: var(--monospaceFontFamily);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--surfaceTxtColor);
+  word-break: break-all;
+}
+
+/* ==========================================================================
+   Official PocketBase v0.43 720px Right Slide-Over Drawer (<dialog>)
+   ========================================================================== */
+
+dialog.overlay-panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: auto;
+  margin: 0;
+  padding: 0;
+  width: 720px;
+  max-width: 100vw;
+  height: 100vh;
+  max-height: 100vh;
+  border: 0;
+  background: var(--surfaceColor);
+  color: var(--surfaceTxtColor);
+  box-shadow: var(--leftBoxShadow);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: pbSlideIn 170ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+dialog.overlay-panel:not([open]) {
+  display: none;
+}
+
+dialog.overlay-panel::backdrop {
+  background: var(--modalOverlayColor);
+  animation: pbBackdropIn 150ms ease;
+}
+
+@keyframes pbSlideIn {
+  from { transform: translateX(32px); }
+  to { transform: translateX(0); }
+}
+
+@keyframes pbBackdropIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 20px var(--spacing) 16px;
+  background: var(--surfaceColor);
+  border-bottom: 1px solid var(--surfaceAlt2Color);
+  flex-shrink: 0;
+}
+
+.panel-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--surfaceTxtColor);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.panel-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 22px var(--spacing) 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.panel-content > *,
+.drawer-tab-body > *,
+.pb-form > *,
+.pb-fieldset > * {
+  flex-shrink: 0;
+}
+
+.panel-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 16px var(--spacing);
+  background: var(--surfaceColor);
+  border-top: 1px solid var(--surfaceAlt2Color);
+  flex-shrink: 0;
+}
+
+.pb-tabs {
+  position: sticky;
+  top: -22px;
+  z-index: 5;
+  display: flex;
+  align-items: stretch;
+  margin: -22px calc(-1 * var(--spacing)) 4px;
+  padding: 0 var(--spacing);
+  border-bottom: 2px solid var(--surfaceAlt2Color);
+  background: var(--surfaceAlt1Color);
+  flex-shrink: 0;
+}
+
+.pb-tab {
+  flex: 1 1 0;
+  min-height: var(--btnHeight);
+  padding: 0 12px;
+  font-size: var(--smFontSize);
+  font-weight: 600;
+  color: var(--surfaceTxtHintColor);
+  border-bottom: 2px solid transparent;
+  margin-bottom: -2px;
+  transition: color var(--speed), border-color var(--speed), background var(--speed);
+}
+
+.pb-tab:hover {
+  color: var(--surfaceTxtColor);
+  background: var(--surfaceAlt2Color);
+}
+
+.pb-tab.active {
+  color: var(--surfaceTxtColor);
+  background: var(--surfaceColor);
+  border-bottom-color: var(--primaryColor);
+}
+
+.drawer-tab-body {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.drawer-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.drawer-section-title {
+  font-size: var(--xsFontSize);
+  font-weight: 700;
+  color: var(--surfaceTxtHintColor);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.details-grid {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--surfaceAlt2Color);
+  border-radius: var(--borderRadius);
+  overflow: hidden;
+  background: var(--surfaceColor);
+}
+
+.detail-row {
+  display: grid;
+  grid-template-columns: 148px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--surfaceAlt2Color);
+}
+
+.detail-row:last-child {
+  border-bottom: 0;
+}
+
+.detail-label {
+  font-size: var(--smFontSize);
+  font-weight: 600;
+  color: var(--surfaceTxtHintColor);
+}
+
+.detail-value {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.domain-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 25px;
+  padding: 0 9px;
+  border-radius: var(--borderRadius);
+  background: var(--surfaceAlt2Color);
+  color: var(--surfaceTxtColor);
+  font-family: var(--monospaceFontFamily);
+  font-size: var(--smFontSize);
+  transition: background var(--speed);
+}
+
+.domain-chip-btn:hover {
+  background: var(--surfaceAlt3Color);
+}
+
+.domain-check-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.domain-check-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 4px 12px;
+  border-radius: var(--borderRadius);
+  background: var(--inputColor);
+  border: 1px solid var(--surfaceAlt3Color);
+  color: var(--surfaceTxtColor);
+  font-family: var(--monospaceFontFamily);
+  font-size: var(--smFontSize);
+  cursor: pointer;
+  user-select: none;
+  transition: background var(--speed), border-color var(--speed);
+}
+
+.domain-check-chip:hover {
+  background: var(--inputFocusColor);
+}
+
+.domain-check-chip input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--successColor);
+  cursor: pointer;
+}
+
+.domain-check-chip.is-selected {
+  background: var(--surfaceSuccessColor);
+  border-color: color-mix(in srgb, var(--successColor), transparent 45%);
+}
+
+.field-group-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.field-group-label {
+  font-size: var(--smFontSize);
+  font-weight: 700;
+  color: var(--surfaceTxtHintColor);
+}
+
+.field-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tool-toggle-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.tool-toggle-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: var(--borderRadius);
+  background: var(--inputColor);
+  border: 1px solid var(--surfaceAlt3Color);
+  cursor: pointer;
+  user-select: none;
+  transition: background var(--speed), border-color var(--speed), opacity var(--speed);
+}
+
+.tool-toggle-item:hover:not(.is-unavailable) {
+  background: var(--inputFocusColor);
+}
+
+.tool-toggle-item.is-selected {
+  background: var(--surfaceSuccessColor);
+  border-color: color-mix(in srgb, var(--successColor), transparent 45%);
+}
+
+.tool-toggle-item.is-unavailable {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.tool-toggle-item input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  flex-shrink: 0;
+  accent-color: var(--successColor);
+  cursor: pointer;
+}
+
+.tool-toggle-item.is-unavailable input[type="checkbox"] {
+  cursor: not-allowed;
+}
+
+.tool-toggle-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.tool-toggle-name {
+  font-family: var(--monospaceFontFamily);
+  font-size: var(--smFontSize);
+  font-weight: 700;
+  color: var(--surfaceTxtColor);
+  line-height: 1.3;
+}
+
+.tool-toggle-desc {
+  font-size: var(--xsFontSize);
+  color: var(--surfaceTxtHintColor);
+  line-height: 1.35;
+}
+
+.code-block {
+  padding: 14px 16px;
+  border-radius: var(--borderRadius);
+  background: var(--surfaceAlt1Color);
+  border: 1px solid var(--surfaceAlt2Color);
+  font-family: var(--monospaceFontFamily);
+  font-size: 12.5px;
+  line-height: 1.55;
+  overflow-x: auto;
+  white-space: pre;
+  color: var(--surfaceTxtColor);
+}
+
+.history-list,
+.attachment-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.history-card,
+.attachment-card {
+  border: 1px solid var(--surfaceAlt2Color);
+  border-radius: var(--borderRadius);
+  background: var(--surfaceAlt1Color);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.history-card-head,
+.attachment-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.attachment-preview-img {
+  display: block;
+  max-width: 100%;
+  max-height: 240px;
+  border-radius: var(--borderRadius);
+  border: 1px solid var(--surfaceAlt2Color);
+  object-fit: contain;
+  background: var(--surfaceColor);
+}
+
+.recovery-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.recovery-chip {
+  padding: 10px 12px;
+  border-radius: var(--borderRadius);
+  background: var(--surfaceAlt1Color);
+  border: 1px solid var(--surfaceAlt3Color);
+  font-family: var(--monospaceFontFamily);
+  font-size: 13.5px;
+  letter-spacing: 0.04em;
+  text-align: center;
+  color: var(--surfaceTxtColor);
+}
+
+/* ==========================================================================
+   Toast Notifications
+   ========================================================================== */
+
+.toasts-container {
+  position: fixed;
+  z-index: 90;
+  left: 50%;
+  top: 50px;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.toast {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  max-width: min(520px, calc(100vw - 32px));
+  padding: 8px 14px 8px 16px;
+  border-radius: var(--borderRadius);
+  background: var(--primaryColor);
+  color: var(--primaryTxtColor);
+  box-shadow: var(--dropdownShadow);
+  font-size: var(--smFontSize);
+  font-weight: 600;
+  animation: pbToastIn 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.toast.success .toast-icon {
+  color: var(--successColor);
+  display: inline-flex;
+}
+
+.toast-close {
+  margin-left: 6px;
+  font-size: 18px;
+  line-height: 1;
+  color: rgba(255, 255, 255, 0.72);
+  padding: 2px 4px;
+}
+
+.toast-close:hover {
+  color: #ffffff;
+}
+
+@keyframes pbToastIn {
+  from { opacity: 0; transform: translate(-50%, 8px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+.toasts-container .toast {
+  animation: pbToastPop 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes pbToastPop {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* ==========================================================================
+   Auth Pages (Setup / Login / OAuth Consent — Clean Centered PocketBase Style)
+   ========================================================================== */
+
+.auth-page {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 20px;
+  background: var(--surfaceColor);
+}
+
+.auth-wrapper {
+  width: 100%;
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.consent-wrapper {
+  max-width: 520px;
+}
+
+.auth-logo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--accentColor);
+  margin-bottom: 6px;
+}
+
+.auth-brand-text {
+  font-size: 24px;
+  font-weight: 400;
+  color: var(--surfaceTxtColor);
+  letter-spacing: -0.02em;
+}
+
+.auth-heading {
+  text-align: center;
+  font-size: 20px;
+  font-weight: 500;
+  color: var(--surfaceTxtColor);
+}
+
+.auth-subheading {
+  text-align: center;
+  font-size: var(--smFontSize);
+  color: var(--surfaceTxtHintColor);
+  margin-top: -8px;
+}
+
+.auth-form,
+.passkey-login-block {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--surfaceTxtDisabledColor);
+  font-size: var(--xsFontSize);
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  content: "";
+  flex: 1 1 auto;
+  height: 1px;
+  background: var(--surfaceAlt2Color);
+}
+
+.auth-hint {
+  text-align: center;
+  font-size: var(--xsFontSize);
+  color: var(--surfaceTxtHintColor);
+}
+
+.auth-mfa-links {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.link-btn {
+  color: var(--surfaceTxtHintColor);
+  font-size: var(--smFontSize);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.link-btn:hover {
+  color: var(--surfaceTxtColor);
+}
+
+.consent-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+/* ==========================================================================
+   Responsive Breakpoints
+   ========================================================================== */
+
+@media (max-width: 960px) {
+  .page-sidebar {
+    display: none;
+  }
+  .mobile-filters {
+    display: flex;
+  }
+}
+
+@media (max-width: 680px) {
+  :root {
+    --spacing: 16px;
+  }
+  .page-header {
+    flex-wrap: wrap;
+  }
+  .page-header .btns-group {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  .form-row,
+  .form-row-3 {
+    grid-template-columns: 1fr;
+  }
+  .detail-row {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+  .recovery-grid {
+    grid-template-columns: 1fr;
+  }
+}

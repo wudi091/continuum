@@ -1,0 +1,24 @@
+# Python caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+
+# Local model weights (too large for git)
+models/
+
+# Local runtime & scratch workspaces
+.accuracy_eval_run/
+.demo_run/
+.desktop_data*/
+.eval_*/
+.explorer_eval_run/
+.generic_blind_eval/
+.gui_playground/
+.nl2sql_eval_run/
+.playground/
+*.db
+*.db-wal
+*.db-shm

@@ -1,0 +1,17 @@
+{$CONTINUUM_DOMAIN:continuum.example.com} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+	}
+
+	reverse_proxy continuum:8765 {
+		# Required for instant SSE realtime delivery (/v1/realtime) without buffering
+		flush_interval -1
+		header_up Host {host}
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Forwarded-Host {host}
+	}
+}

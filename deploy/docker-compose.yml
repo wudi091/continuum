@@ -1,0 +1,46 @@
+services:
+  continuum:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    container_name: continuum
+    restart: unless-stopped
+    environment:
+      CONTINUUM_HOST: "0.0.0.0"
+      CONTINUUM_PORT: "8765"
+      CONTINUUM_DATA_DIR: "/data"
+      CONTINUUM_ENABLE_SEMANTIC: "${CONTINUUM_ENABLE_SEMANTIC:-0}"
+      # Behind Caddy or Tailscale Serve HTTPS proxy, set your exact HTTPS origin and RP ID:
+      CONTINUUM_ORIGIN: "${CONTINUUM_ORIGIN:-}"
+      CONTINUUM_RP_ID: "${CONTINUUM_RP_ID:-}"
+      CONTINUUM_TRUST_PROXY_HEADERS: "${CONTINUUM_TRUST_PROXY_HEADERS:-1}"
+      CONTINUUM_CORS_ORIGINS: "${CONTINUUM_CORS_ORIGINS:-*}"
+    ports:
+      # Bind only to loopback on the host by default; expose externally only via Tailscale Serve or Caddy TLS
+      - "127.0.0.1:8765:8765"
+    volumes:
+      - continuum_data:/data
+
+  # Optional automatic HTTPS reverse proxy (enable with: docker compose --profile caddy up -d)
+  caddy:
+    image: caddy:2-alpine
+    container_name: continuum-caddy
+    profiles: ["caddy"]
+    restart: unless-stopped
+    depends_on:
+      - continuum
+    environment:
+      CONTINUUM_DOMAIN: "${CONTINUUM_DOMAIN:-continuum.example.com}"
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  continuum_data:
+  caddy_data:
+  caddy_config:
