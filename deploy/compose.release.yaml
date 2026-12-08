@@ -1,0 +1,18 @@
+name: continuum
+
+services:
+  continuum:
+    image: ${CONTINUUM_IMAGE:-ghcr.io/wudi091/continuum:v0.1.0-rc.1}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${CONTINUUM_HOST_PORT:-8765}:8765"
+    environment:
+      CONTINUUM_ORIGIN: "${CONTINUUM_ORIGIN:-}"
+      CONTINUUM_RP_ID: "${CONTINUUM_RP_ID:-}"
+      CONTINUUM_TRUST_PROXY_HEADERS: "${CONTINUUM_TRUST_PROXY_HEADERS:-0}"
+      CONTINUUM_CORS_ORIGINS: "${CONTINUUM_CORS_ORIGINS:-*}"
+    volumes:
+      - continuum_data:/data
+
+volumes:
+  continuum_data:

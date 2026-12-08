@@ -1,0 +1,61 @@
+name: Publish Continuum image
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Existing release tag
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Build the tagged source
+        id: image
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$RELEASE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]
+          revision=$(git rev-parse --verify "refs/tags/$RELEASE_VERSION^{commit}")
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:$RELEASE_VERSION"
+          git archive --format=tar "$revision" |
+            docker build --tag "$image" \
+              --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              --label "org.opencontainers.image.revision=$revision" \
+              --label "org.opencontainers.image.version=$RELEASE_VERSION" -
+          printf 'name=%s\n' "$image" >> "$GITHUB_OUTPUT"
+
+      - name: Test the self-hosted installation
+        env:
+          CONTINUUM_IMAGE: ${{ steps.image.outputs.name }}
+          CONTINUUM_HOST_PORT: "18765"
+        run: |
+          compose=(docker compose --project-name continuum-release-test --file deploy/compose.release.yaml)
+          trap '"${compose[@]}" logs --tail=50; "${compose[@]}" down --volumes' EXIT
+          "${compose[@]}" up --detach --pull never --wait --wait-timeout 80
+          curl --fail --silent --show-error http://127.0.0.1:18765/v1/health
+          curl --fail --silent --show-error --output /dev/null http://127.0.0.1:18765/admin/
+          curl --fail --silent --show-error --output /dev/null http://127.0.0.1:18765/sdk/continuum.js
+
+      - name: Push and verify the registry image
+        env:
+          CONTINUUM_IMAGE: ${{ steps.image.outputs.name }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$CONTINUUM_IMAGE"
+          image_id=$(docker image inspect --format '{{.Id}}' "$CONTINUUM_IMAGE")
+          docker image rm "$CONTINUUM_IMAGE"
+          docker pull "$CONTINUUM_IMAGE"
+          test "$(docker image inspect --format '{{.Id}}' "$CONTINUUM_IMAGE")" = "$image_id"
