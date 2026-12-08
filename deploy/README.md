@@ -20,7 +20,7 @@
    ```bash
    tailscale serve --bg 8765
    ```
-3. 在手机和电脑浏览器打开 `https://<你的机器名>.<你的tailnet>.ts.net/admin/`，分别绑定各自设备的 Passkey（Face ID / Touch ID / Windows Hello），之后即可在「认证与安全 → 账号与双因素」中开启 **「仅允许 Passkey 登录」**。
+3. 在手机和电脑浏览器打开 `https://<你的机器名>.<你的tailnet>.ts.net/`，分别绑定各自设备的 Passkey（Face ID / Touch ID / Windows Hello），之后即可在「认证与安全 → 账号与双因素」中开启 **「仅允许 Passkey 登录」**。
 
 ---
 

@@ -507,7 +507,9 @@ def test_oauth21_pkce_dpop_rotation_reuse_detection_and_rebuild_isolation(tmp_pa
                 follow_redirects=False,
             )
             assert r_auth.status_code == 302
-            consent_id = parse_qs(urlsplit(r_auth.headers["location"]).query)["oauth_consent"][0]
+            consent_url = urlsplit(r_auth.headers["location"])
+            assert consent_url.path == "/"
+            consent_id = parse_qs(consent_url.query)["oauth_consent"][0]
             decision = client.post(
                 f"/v1/auth/oauth/consent/{consent_id}",
                 headers=csrf_hdr,

@@ -2,7 +2,7 @@ name: continuum
 
 services:
   continuum:
-    image: ${CONTINUUM_IMAGE:-ghcr.io/wudi091/continuum:v0.1.0-rc.1}
+    image: ${CONTINUUM_IMAGE:-ghcr.io/wudi091/continuum:v0.1.0-rc.2}
     restart: unless-stopped
     ports:
       - "127.0.0.1:${CONTINUUM_HOST_PORT:-8765}:8765"

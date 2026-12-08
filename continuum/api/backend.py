@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 from filelock import Timeout
@@ -659,7 +659,9 @@ def create_backend_app(
 
     admin_dir = Path(__file__).with_name("static") / "admin"
     sdk_file = Path(__file__).with_name("static") / "sdk" / "continuum.js"
-    app.mount("/admin/assets", StaticFiles(directory=admin_dir / "assets"), name="admin-assets")
+    admin_assets = StaticFiles(directory=admin_dir / "assets")
+    app.mount("/assets", admin_assets, name="admin-assets")
+    app.mount("/admin/assets", admin_assets)
 
     @app.get("/sdk/continuum.js", include_in_schema=False)
     def serve_frontend_sdk() -> FileResponse:
@@ -672,7 +674,7 @@ def create_backend_app(
             },
         )
 
-    @app.get("/admin/", include_in_schema=False)
+    @app.get("/", include_in_schema=False)
     def admin_console() -> FileResponse:
         return FileResponse(admin_dir / "index.html", headers={
             "Cache-Control": "no-store",
@@ -683,6 +685,12 @@ def create_backend_app(
             "Referrer-Policy": "no-referrer",
             "X-Content-Type-Options": "nosniff",
         })
+
+    @app.get("/admin", include_in_schema=False)
+    @app.get("/admin/", include_in_schema=False)
+    def redirect_legacy_admin(request: Request) -> RedirectResponse:
+        query = request.url.query
+        return RedirectResponse(f"/?{query}" if query else "/", headers={"Cache-Control": "no-store"})
 
     if cors_origins is None:
         raw_cors = os.environ.get("CONTINUUM_CORS_ORIGINS", "*").strip()

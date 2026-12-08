@@ -1,4 +1,5 @@
 name: Publish Continuum image
+run-name: Continuum ${{ inputs.version }} (${{ inputs.architecture }})
 
 on:
   workflow_dispatch:
@@ -8,10 +9,10 @@ on:
         required: true
         type: string
       architecture:
-        description: Linux CPU architecture
+        description: Linux CPU architectures
         type: choice
-        options: [amd64, arm64]
-        default: amd64
+        options: [both, amd64, arm64]
+        default: both
       export_image:
         description: Attach the verified image for an offline Docker load
         type: boolean
@@ -21,9 +22,17 @@ permissions:
   contents: read
   packages: write
 
+concurrency:
+  group: continuum-image-${{ inputs.version }}
+  cancel-in-progress: false
+
 jobs:
-  publish:
-    runs-on: ${{ inputs.architecture == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        architecture: ${{ fromJSON(inputs.architecture == 'both' && '["amd64","arm64"]' || format('["{0}"]', inputs.architecture)) }}
+    runs-on: ${{ matrix.architecture == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -34,14 +43,11 @@ jobs:
         id: image
         env:
           RELEASE_VERSION: ${{ inputs.version }}
-          IMAGE_ARCH: ${{ inputs.architecture }}
+          IMAGE_ARCH: ${{ matrix.architecture }}
         run: |
           [[ "$RELEASE_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]
           revision=$(git rev-parse --verify "refs/tags/$RELEASE_VERSION^{commit}")
-          image="ghcr.io/${GITHUB_REPOSITORY,,}:$RELEASE_VERSION"
-          if [[ "$IMAGE_ARCH" == arm64 ]]; then
-            image="$image-arm64"
-          fi
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:$RELEASE_VERSION-$IMAGE_ARCH"
           git archive --format=tar "$revision" |
             docker build --tag "$image" \
               --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
@@ -58,9 +64,17 @@ jobs:
           compose=(docker compose --project-name continuum-release-test --file deploy/compose.release.yaml)
           trap '"${compose[@]}" logs --tail=50; "${compose[@]}" down --volumes' EXIT
           "${compose[@]}" up --detach --pull never --wait --wait-timeout 80
-          curl --fail --silent --show-error http://127.0.0.1:18765/v1/health
-          curl --fail --silent --show-error --output /dev/null http://127.0.0.1:18765/admin/
-          curl --fail --silent --show-error --output /dev/null http://127.0.0.1:18765/sdk/continuum.js
+          base_url=http://127.0.0.1:18765
+          curl --fail --silent --show-error "$base_url/v1/health" | jq -e '.status == "ok"'
+          curl --fail --silent --show-error --output "$RUNNER_TEMP/continuum.html" "$base_url/"
+          grep -Fq '<title>Continuum</title>' "$RUNNER_TEMP/continuum.html"
+          curl --fail --silent --show-error --output /dev/null "$base_url/assets/console.js"
+          curl --fail --silent --show-error --output /dev/null "$base_url/sdk/continuum.js"
+          curl --fail --silent --show-error "$base_url/v1/auth/state" | jq -e '.setup_required == true'
+          jq --null-input --compact-output --arg password "$(openssl rand -hex 32)" '{username: "owner", password: $password}' |
+            curl --fail --silent --show-error --header 'Content-Type: application/json' --data-binary @- "$base_url/v1/auth/setup" |
+            jq -e '.owner.username == "owner"'
+          curl --fail --silent --show-error "$base_url/v1/auth/state" | jq -e '.setup_required == false'
 
       - name: Push and verify the registry image
         env:
@@ -84,7 +98,24 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: inputs.export_image
         with:
-          name: continuum-image-${{ inputs.architecture }}
+          name: continuum-image-${{ matrix.architecture }}
           path: ${{ runner.temp }}/continuum-image.tar.gz
           compression-level: 0
           retention-days: 1
+
+  publish:
+    if: inputs.architecture == 'both'
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Publish and verify the multi-architecture tag
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:$RELEASE_VERSION"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker buildx imagetools create --tag "$image" "$image-amd64" "$image-arm64"
+          docker buildx imagetools inspect --raw "$image" |
+            jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] | sort == ["amd64", "arm64"]'
+          docker buildx imagetools inspect "$image"

@@ -603,7 +603,15 @@ export class ContinuumClient {
         headers.set("X-Continuum-CSRF", this._csrfToken);
       }
       return fetch(url, {
-        ...init, method, headers, cache: "no-store", credentials: "same-origin", mode: "same-origin", redirect: "error",
+        ...init,
+        method,
+        headers,
+        cache: "no-store",
+        credentials: "same-origin",
+        mode: "same-origin",
+        redirect: "error",
+        // A document's no-referrer policy can make the Origin header null.
+        referrerPolicy: "strict-origin",
       });
     }
 

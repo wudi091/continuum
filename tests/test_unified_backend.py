@@ -17,18 +17,24 @@ def test_admin_console_serves_assets_and_uses_the_bootstrap_app(tmp_path: Path) 
     app = create_backend_app(tmp_path, admin_token=token, enable_semantic_search=False)
 
     with TestClient(app) as client:
-        page = client.get("/admin")
-        assert page.status_code == 200 and page.url.path == "/admin/"
+        page = client.get("/")
+        assert page.status_code == 200
+
+        for legacy_path in ("/admin", "/admin/"):
+            redirect = client.get(f"{legacy_path}?oauth_consent=a%2Bb", follow_redirects=False)
+            assert redirect.status_code == 307
+            assert redirect.headers["Location"] == "/?oauth_consent=a%2Bb"
+
         assert token not in page.text
         assert page.headers["Cache-Control"] == "no-store"
         assert "frame-ancestors 'none'" in page.headers["Content-Security-Policy"]
         for asset, media_type in (("console.css", "text/css"), ("console.js", "javascript")):
             path = f"assets/{asset}"
             assert path in page.text
-            response = client.get(f"/admin/{path}")
+            response = client.get(page.url.join(path))
             assert response.status_code == 200 and media_type in response.headers["Content-Type"]
             if asset == "console.js":
-                sdk_import = "../../sdk/continuum.js"
+                sdk_import = "/sdk/continuum.js"
                 assert f'from "{sdk_import}"' in response.text
                 sdk = client.get(response.url.join(sdk_import))
                 assert sdk.status_code == 200 and "javascript" in sdk.headers["Content-Type"]

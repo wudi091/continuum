@@ -732,7 +732,7 @@ def register_auth_routes(
             return _oauth_error_response(exc)
 
         return RedirectResponse(
-            url=f"/admin/?{urlencode({'oauth_consent': consent_id})}",
+            url=f"/?{urlencode({'oauth_consent': consent_id})}",
             status_code=status.HTTP_302_FOUND,
             headers={"Cache-Control": "no-store"},
         )

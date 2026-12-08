@@ -52,7 +52,7 @@ pip install -e ".[api]"
 python -m continuum.api.backend
 ```
 
-On Windows, `启动Continuum.bat` starts the same server. Open the admin console and create the owner account on first use. [Admin console](http://127.0.0.1:8765/admin/)
+On Windows, `启动Continuum.bat` starts the same server. Open the admin console and create the owner account on first use. [Admin console](http://127.0.0.1:8765/)
 
 Install `.[api,local-llm]` to add local model support.
 

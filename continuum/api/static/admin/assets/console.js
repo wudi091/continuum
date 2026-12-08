@@ -1,8 +1,8 @@
-import { ContinuumClient, ContinuumError } from "../../sdk/continuum.js";
+import { ContinuumClient, ContinuumError } from "/sdk/continuum.js";
 
 const $ = (id) => document.getElementById(id);
 const sdk = new ContinuumClient({
-  baseUrl: new URL("../", document.baseURI).href,
+  baseUrl: window.location.origin,
   authMode: "admin",
   jsonCodec: { parse: parseJson, stringify: jsonText },
 });
@@ -2834,10 +2834,13 @@ function renderAuthOverview(host) {
 function renderPasskeysTab(host) {
   const wrapper = el("div", "", "settings-wrapper wide");
   if (window.location.hostname === "127.0.0.1") {
+    const localConsole = new URL("/", window.location.href);
+    localConsole.protocol = "http:";
+    localConsole.hostname = "localhost";
     wrapper.append(
       el(
         "div",
-        "提示：浏览器 WebAuthn 规范要求使用域名或 localhost（禁止 IP 地址作为 rpId）。如需在本地注册 Windows Hello / Touch ID，请使用 http://localhost:" + window.location.port + "/admin/ 访问。",
+        "提示：浏览器 WebAuthn 规范要求使用域名或 localhost（禁止 IP 地址作为 rpId）。如需在本地注册 Windows Hello / Touch ID，请访问 " + localConsole.href + "。",
         "alert",
       ),
     );
