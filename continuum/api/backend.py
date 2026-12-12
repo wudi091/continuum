@@ -72,14 +72,15 @@ from continuum.records import RecordWriter
 from continuum.retrieval.intent_reader import SearchIntentReader, SearchModel
 from continuum.retrieval.record_search import lookup_records
 from continuum.retrieval.report_intent import expand_followup, report_dimension
-from continuum.retrieval.calendar import search_bound, search_timezone
+from continuum.retrieval.calendar import search_bound, search_range, search_timezone
 from continuum.retrieval.opengym_evidence import opengym_evidence_fields
 from continuum.retrieval.search_models import SearchModelError, SearchModels
 from continuum.retrieval.source_evidence import EvidenceMode, EvidenceSource, SourceEvidenceReader, recap, select_subjects, verdict
 from continuum.retrieval.structured_evidence import EvidenceField, field_citations, plan_field_query
-from continuum.retrieval.structured_query import execute_structured_query
+from continuum.retrieval.structured_query import StructuredQuery, execute_structured_query
 from continuum.retrieval.structured_runtime import PlanningUnavailable, StructuredPlanner
 from continuum.retrieval.table_fields import table_fields
+from continuum.retrieval.table_query import table_choices, table_query_candidates
 from continuum.vault.store import VaultStore, classify_media_kind
 from continuum.worker.runner import AsyncJobWorker
 
@@ -631,6 +632,7 @@ def _serialize_record(ev: EventRecord, app: AppClientRecord) -> tuple[dict[str, 
             "kind": sanitized["event_type"],
             "occurred_at": sanitized["event_time_start"],
             "occurred_end": ev.event_time_end.isoformat(),
+            "time_precision": ev.time_precision.value,
             "source_id": sanitized["source_id"],
             "source_kind": sanitized["source_kind"],
             "privacy_level": sanitized["privacy_level"],
@@ -1078,6 +1080,7 @@ def create_backend_app(
             "semantic_search_ready": emb_status["embedder_ready"],
             "reranker_ready": emb_status["reranker_ready"],
             "structured_search": search_status if native_available else "disabled",
+            "intent_search": search_status if state.intent_reader or search_status == "warming" else "disabled",
             "embedding": emb_status,
             "caller": client.model_dump(mode="json"),
         }
@@ -2390,61 +2393,50 @@ def create_backend_app(
 
     def search_structured_records(
         req: SearchRequest, client: AppClientRecord, fields: dict[str, EvidenceField], roles: list[RecordRole], version: int,
+        candidates: list[StructuredQuery] | None = None,
     ) -> dict[str, Any] | None:
         started = time.perf_counter()
-        try:
-            zone = search_timezone(req.timezone)
-            start = search_bound(req.start, zone, upper=False)
-            end = search_bound(req.end, zone, upper=True)
-            if start and end and start > end:
-                raise ValueError("Invalid search time range")
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
         reason = "unsupported"
         try:
-            plan = planner.plan(req.query, fields, zone)
-        except PlanningUnavailable as exc:
-            reason = exc.reason
-            plan = None
+            zone = search_timezone(req.timezone)
+            bounds = search_range(req.start, req.end, zone)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        search_plan: dict[str, Any] = {"topic": req.query, "timezone": zone.key, "evidence": req.evidence}
+        plan = None
+        if candidates:
+            if len(candidates) == 1:
+                plan, = candidates
+            else:
+                reason = "ambiguous_table"
+                search_plan.update(intent_source="schema", table_choices=table_choices(candidates))
+        else:
+            try:
+                plan = planner.plan(req.query, fields, zone)
+            except PlanningUnavailable as exc:
+                reason = exc.reason
         if plan == "search":
             return None
 
         results: list[dict[str, Any]] = []
-        search_plan: dict[str, Any] = {"topic": req.query, "timezone": zone.key, "evidence": req.evidence}
         structured: dict[str, Any] = {"operation": "unresolved", "reason": reason}
         redacted_total = 0
         if plan is not None:
-            windows = []
-            for lower, upper in plan.windows or ((None, None),):
-                lo = max((bound for bound in (lower, start) if bound is not None), default=None)
-                hi = min((bound for bound in (upper, end) if bound is not None), default=None)
-                if lo is None or hi is None or lo <= hi:
-                    windows.append((lo, hi))
-            search_plan["date_windows"] = [{"start": lo, "end": hi} for lo, hi in windows]
-            if not windows:
-                search_plan["date_expression"] = "日期条件没有交集"
+            selection, search_plan = plan.selection(req.query, zone, bounds, roles, req.evidence)
+            roles = selection["roles"]
             paged_list = plan.order == "all" and not plan.filters and plan.measure is None
             scan = not paged_list and (plan.order == "all" or bool(plan.filters))
             read_limit = structured_record_limit if scan else req.top_k if paged_list else 1
             events, available, _ = state.index.query_records(
-                domains=[plan.domain], event_type=plan.kind, roles=roles, archive_version=version,
-                max_privacy_level=client.max_privacy_level, time_windows=tuple(windows),
-                evidence=req.evidence if req.evidence not in (None, "any") else None,
-                sort="occurred_at" if plan.order == "earliest" else "-occurred_at",
-                limit=read_limit,
+                **selection, archive_version=version, max_privacy_level=client.max_privacy_level,
+                limit=read_limit, count_total=scan or paged_list,
             )
             if scan and available > read_limit:
                 structured["reason"] = "range_too_large"
             else:
-                projectors = [spec for spec in fields.values() if spec.project is not None
-                              and (spec.domain, spec.kind) == (plan.domain, plan.kind)]
-
-                def projection(row: Mapping[str, Any]) -> dict[str, Any]:
-                    return {key: value for spec in projectors for key, value in spec.project(row, spec).items()}
-
                 structured, results, redacted_total = execute_structured_query(
                     plan, (_serialize_record(event, client) for event in events), req.top_k,
-                    project_record=projection if projectors else None,
+                    project_record=plan.projector(fields),
                 )
                 if paged_list:
                     structured["matched_records"] = available
@@ -2469,6 +2461,14 @@ def create_backend_app(
         eff_domains = _resolve_read_domains(client, req.domains)
         eff_roles = _parse_roles(req.roles) if req.roles is not None else [RecordRole.FACT, RecordRole.ENTITY]
         target_ver = req.version if req.version is not None else state.index.get_active_version()
+
+        if not req.lexical_only:
+            try:
+                candidates = table_query_candidates(state.index, req.query, eff_domains, req.kind, req.timezone)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            if candidates:
+                return search_structured_records(req, client, field_catalogue, eff_roles, target_ver, candidates)
 
         if not req.lexical_only and not req.kind and req.roles is None and req.evidence in (None, "any"):
             question = req.query
@@ -2507,12 +2507,12 @@ def create_backend_app(
                 if structured is not None:
                     return structured
 
-        # An ordinary-search decision already used the planning budget. Keep
-        # the fallback deterministic instead of starting a second model path.
-        lexical = req.lexical_only or native_scope
-        planner_state = planner.status()
-        fallback = planner_state if not lexical and planner_state in ("warming", "busy") else None
-        reader = None if lexical or fallback else state.intent_reader
+        # A structured planner that chose ordinary search already used its LLM budget.
+        # ONNX retrieval is independent of that budget and the LLM inference slot.
+        reader = None if req.lexical_only or native_scope else state.intent_reader
+        fallback = None
+        if not req.lexical_only and not native_scope and reader is None and planner.status() == "warming":
+            fallback = "warming"
 
         def flag_fallback(reason: str) -> None:
             nonlocal fallback
@@ -2521,9 +2521,6 @@ def create_backend_app(
         def project_record(event: EventRecord) -> dict[str, Any]:
             return ContinuumMCPGateway._sanitize_event_for_caller(event, client.max_privacy_level)[0]
 
-        def retrieval_models():
-            return (None, None) if fallback else state.get_retrieval_models()
-
         match_quotes: dict[str, str] = {}
         try:
             if isinstance(reader, SearchIntentReader):
@@ -2531,10 +2528,12 @@ def create_backend_app(
             plan, (mode, matched, _) = lookup_records(
                 state.index, req.query, start=req.start, end=req.end, timezone_name=req.timezone,
                 evidence=req.evidence, reader=reader, project=project_record, kind=req.kind, prefer_literal=bool(fields),
-                get_models=None if lexical else retrieval_models,
+                get_models=None if req.lexical_only else state.get_retrieval_models,
                 domains=eff_domains, roles=eff_roles, archive_version=target_ver, match_quotes=match_quotes,
                 max_privacy_level=client.max_privacy_level, limit=req.top_k,
             )
+            if native_scope:
+                plan.intent_source = "model"
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 

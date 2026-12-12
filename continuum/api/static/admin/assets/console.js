@@ -1865,7 +1865,7 @@ function renderSearchModelsTab(host) {
     }
     const activeName = models.find((model) => model.id === state.active)?.name;
     const currentDevice = state.active_device?.toUpperCase() || (state.active_runtime === "external" ? "外部服务" : "按需加载");
-    active.textContent = activeName ? "当前启用 · " + activeName + " · " + currentDevice : "当前使用关键词查询";
+    active.textContent = activeName ? "当前启用 · " + activeName + " · " + currentDevice : "尚未启用问句解析模型";
     hardware.textContent = state.gpu_devices.length ? "可用 GPU · " + state.gpu_devices.join("、") :
       "本地运行器未检测到可用 GPU，自动模式会使用 CPU。";
     const layers = state.offloaded_layers ? " · " + state.offloaded_layers + " 层已加载到 GPU" : "";
@@ -2051,6 +2051,10 @@ function renderSemanticTab(host) {
     sModeBadge.className = "label " + (resp.mode === "hybrid" ? "label-success" : "label-muted");
 
     const plan = resp.search_plan;
+    const reason = { timeout: "问句解析超时", busy: "模型正在处理其他查询", warming: "模型正在加载",
+      unavailable: "问句解析模型暂不可用" }[resp.search_fallback];
+    if (reason) resultsHost.append(el("p", reason + (resp.mode === "hybrid" ? "，已使用关键词和向量检索。" : "，已使用关键词检索。"), "help-block"));
+    if (plan?.intent_source === "literal") resultsHost.append(el("p", "原文直接命中，跳过模型解析。", "help-block"));
     const stateLabel = { planned: "已安排", completed: "已完成", cancelled: "已取消" }[plan?.evidence];
     const scope = [];
     if (plan?.start || plan?.end) {

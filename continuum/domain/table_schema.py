@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import json
 from itertools import combinations
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from referencing import Registry
 from referencing.jsonschema import DRAFT202012
 
@@ -41,6 +41,9 @@ class TableDefinition(BaseModel):
 
     data_schema: dict[str, Any]
     references: dict[str, str] = Field(default_factory=dict)
+    search_aliases: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]] = Field(
+        default_factory=list, max_length=32, description="Names and verbs referring to records of this table.",
+    )
     search_fields: dict[str, SearchField] = Field(default_factory=dict)
     search_evidence: dict[EvidenceState, dict[str, str | int | float | bool | None]] = Field(
         default_factory=dict,
@@ -117,6 +120,7 @@ class TableDefinition(BaseModel):
         return (
             json.dumps(previous.data_schema, sort_keys=True) == json.dumps(restricted, sort_keys=True)
             and {key: value for key, value in self.references.items() if key in fields} == previous.references
+            and set(previous.search_aliases).issubset(self.search_aliases)
             and all(self.search_fields.get(key) == value for key, value in previous.search_fields.items())
             and Draft202012Validator({"const": previous.search_evidence}).is_valid({
                 key: self.search_evidence[key] for key in previous.search_evidence.keys() & self.search_evidence.keys()

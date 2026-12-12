@@ -5,7 +5,10 @@ from functools import partial
 from math import isfinite
 from typing import Any, Literal
 
+from continuum.domain.models import RecordRole
+from continuum.domain.table_schema import RegisteredTable
 from continuum.retrieval.structured_evidence import EvidenceField, FieldObservation, read_field_observation
+from continuum.retrieval.table_fields import TableView
 
 
 def _data(record: Mapping[str, Any]) -> dict[str, Any]:
@@ -70,7 +73,7 @@ def opengym_evidence_fields(exercises: Mapping[str, str]) -> dict[str, EvidenceF
         "session.sets": EvidenceField("workout", "session", "某个动作实际完成的组数，member 为动作编号",
                                       counts, partial(_exercise, "sets"), exercises, sum_unit="组",
                                       sum_presence=partial(_exercise, "logged"),
-                                      project=lambda row, spec: {"exercises": completed_exercises(row, spec)}),
+                                      project=_session_detail),
         "session.entries": EvidenceField("workout", "session", "一次训练日志记了多少项动作", counts, partial(_length, "entries")),
         "session.prs": EvidenceField("workout", "session", "本次训练刷新个人纪录 PR 的项数，问有无刷新用 exists", ("exists", *counts), partial(_length, "prs")),
         "weighing.recorded": EvidenceField("workout", "weigh_in", "称重记录，档案里是否有实测体重的记录", ("exists",), _weighing),
@@ -78,16 +81,40 @@ def opengym_evidence_fields(exercises: Mapping[str, str]) -> dict[str, EvidenceF
     }
 
 
-def completed_exercises(record: Mapping[str, Any], spec: EvidenceField) -> list[dict[str, Any]]:
+def _session_detail(record: Mapping[str, Any], spec: EvidenceField) -> dict[str, Any]:
     entries = _data(record).get("entries")
     if not isinstance(entries, list):
-        return []
+        return {}
     members = dict.fromkeys(entry["id"] for entry in entries
                             if isinstance(entry, dict) and isinstance(entry.get("id"), str))
     result = []
+    verified = bool(members)
     for member in members:
         observed = read_field_observation(spec, record, member)
-        if observed is not None and type(observed.value) is int and observed.value > 0:
-            result.append({"name": spec.members.get(member, member), "sets": observed.value,
+        if observed is None or type(observed.value) is not int:
+            verified = False
+        elif observed.value > 0:
+            result.append({"name": spec.members.get(member, f"动作编号 {member}"), "sets": observed.value,
                            "pointers": observed.pointers})
-    return result
+    detail = {"exercises": result}
+    if verified:
+        detail["completed_sets"] = sum(item["sets"] for item in result)
+    return detail
+
+
+_VIEWS = {
+    "session": TableView(("训练", "锻炼", "健身", "练", "练习", "动作", "workout"), RecordRole.FACT,
+                         opengym_evidence_fields({})["session.sets"]),
+    "weigh_in": TableView(("称重", "称体重", "体重"), RecordRole.FACT),
+    "routine": TableView(("训练模板", "模板"), RecordRole.ENTITY),
+}
+
+
+def opengym_view(table: RegisteredTable) -> TableView | None:
+    properties = table.definition.data_schema["properties"]
+    if all(
+        isinstance(properties.get(key), dict) and properties[key].get("type") == expected
+        for key, expected in (("key", "string"), ("value", "object"))
+    ):
+        return _VIEWS.get(table.kind)
+    return None

@@ -15,8 +15,10 @@ from continuum.domain.models import (
 from continuum.index.sqlite_index import SQLiteReadIndex
 from continuum.domain.table_schema import EvidenceState
 from continuum.records import RecordWriter
+from continuum.retrieval.calendar import search_range, search_timezone
 from continuum.retrieval.intent_reader import SearchIntentReader
 from continuum.retrieval.record_search import lookup_records
+from continuum.retrieval.table_query import table_choices, table_query_candidates
 from continuum.vault.store import VaultStore
 
 
@@ -197,14 +199,32 @@ class ContinuumMCPGateway:
         default_roles = [RecordRole.FACT, RecordRole.ENTITY]
 
         match_quotes: dict[str, str] = {}
-        plan, (mode, matched, blocked_count) = lookup_records(
-            self.index, query or "", start=start, end=end, timezone_name=timezone_name, evidence=evidence,
-            domains=eff_domains, roles=default_roles, kind=kind, tags=tags,
-            archive_version=target_ver, max_privacy_level=priv_floor, limit=clamped_limit,
-            get_models=lambda: (self.embedder, self.reranker), count_redactions=True,
-            project=lambda ev: self._sanitize_event_for_caller(ev, priv_floor)[0],
-            reader=self.intent_reader, match_quotes=match_quotes,
-        )
+        candidates = table_query_candidates(self.index, query or "", eff_domains, kind, timezone_name)
+        if len(candidates) > 1:
+            mode, matched, blocked_count = "structured", [], 0
+            search_plan = dict(topic=query, timezone=timezone_name, evidence=evidence, intent_source="schema",
+                               table_choices=table_choices(candidates))
+        elif candidates:
+            ordered, = candidates
+            zone = search_timezone(timezone_name)
+            selection, search_plan = ordered.selection(query, zone, search_range(start, end, zone), default_roles, evidence)
+            selection.update(tags=tags, archive_version=target_ver)
+            events, visible, _ = self.index.query_records(**selection, max_privacy_level=priv_floor, limit=1,
+                                                         count_total=priv_floor > PrivacyLevel.L0_LOCAL_ONLY)
+            mode, matched, blocked_count = "structured", [(event, None) for event in events], 0
+            if priv_floor > PrivacyLevel.L0_LOCAL_ONLY:
+                _, total, _ = self.index.query_records(**selection, limit=0)
+                blocked_count = total - visible
+        else:
+            plan, (mode, matched, blocked_count) = lookup_records(
+                self.index, query or "", start=start, end=end, timezone_name=timezone_name, evidence=evidence,
+                domains=eff_domains, roles=default_roles, kind=kind, tags=tags,
+                archive_version=target_ver, max_privacy_level=priv_floor, limit=clamped_limit,
+                get_models=lambda: (self.embedder, self.reranker), count_redactions=True,
+                project=lambda ev: self._sanitize_event_for_caller(ev, priv_floor)[0],
+                reader=self.intent_reader, match_quotes=match_quotes,
+            )
+            search_plan = plan.model_dump(mode="json")
 
         items: list[dict[str, Any]] = []
         field_redactions = 0
@@ -231,7 +251,7 @@ class ContinuumMCPGateway:
             "archive_version": target_ver,
             "privacy_floor": int(priv_floor),
             "mode": mode,
-            "search_plan": plan.model_dump(mode="json"),
+            "search_plan": search_plan,
             "count": len(items),
             "redacted_count": total_redacted,
             "results": items,

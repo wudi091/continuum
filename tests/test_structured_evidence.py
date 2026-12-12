@@ -5,6 +5,7 @@ from time import monotonic, sleep
 from fastapi.testclient import TestClient
 
 from continuum.api.backend import create_backend_app
+from continuum.mcp_server.gateway import ContinuumMCPGateway
 from continuum.retrieval.opengym_evidence import opengym_evidence_fields
 
 
@@ -235,6 +236,89 @@ def test_search_excludes_matching_records_and_sums_named_exercise_before_top_k(t
         write("incomplete", "2026-12-03", "推日", {"0025": None})
         assert ask(aggregate)["structured"]["reason"] == "range_too_large"
         assert ask(aggregate, start="2026-12-03", end="2026-12-08")["structured"]["reason"] == "missing_evidence"
+
+
+def test_ordered_lookup_uses_registered_views_while_model_busy(tmp_path):
+    release = Event()
+    calls = []
+
+    class Model:
+        def complete_json(self, messages, schema, *, max_tokens):
+            calls.append(messages)
+            release.wait(10)
+
+        def close(self):
+            pass
+
+    admin = {"Authorization": "Bearer order-test"}
+    app = create_backend_app(tmp_path, admin_token="order-test", enable_background_worker=False,
+                             enable_semantic_search=False, search_model=Model(), structured_timeout=0.15)
+    question = "最近一次练了什么 是几号？"
+    with TestClient(app) as client:
+        schema = {"data_schema": {"type": "object", "required": ["key", "value"],
+                                  "properties": {"key": {"type": "string"}, "value": {"type": "object"}}}}
+        installed = client.put("/v1/apps/gym/installation", headers=admin, json={
+            "name": "Gym", "domain": "workout", "tables": dict.fromkeys(("session", "weigh_in", "routine"), schema),
+        })
+        installed.raise_for_status()
+        grant = client.post("/v1/apps", headers=admin, json={
+            "app_id": "gym-reader", "name": "Reader", "allowed_domains": ["workout"], "max_privacy_level": 1,
+        })
+        reader = {"Authorization": "Bearer " + grant.json()["api_token"]}
+
+        def write(entity, at, kind="session", role="fact", privacy=1, entries=None):
+            response = client.post("/v1/records", headers=admin, json={
+                "entity_id": entity, "domain": "workout", "kind": kind, "role": role, "occurred_at": at,
+                "summary": entity, "privacy_level": privacy, "data": {"key": entity, "value": {"entries": entries or []}},
+            })
+            response.raise_for_status()
+            return response.json()["archive_version"]
+
+        def ask(query=question, **opts):
+            response = client.post("/v1/search", headers=reader, json={
+                "query": query, "timezone": "Asia/Shanghai", **opts,
+            })
+            response.raise_for_status()
+            return response.json()
+
+        first = write("older", "2026-12-04T01:00:00Z")
+        write("latest", "2026-12-07T16:09:15Z", entries=[
+            {"id": "a", "sets": [{"done": True}, {"done": False}]},
+            {"id": "b", "sets": [{"done": True}, {"done": True}]},
+            {"id": "a", "sets": [{"done": True}]}, {"id": "c", "sets": [{"done": False}]},
+        ])
+        write("backfill", "2026-12-05T12:00:00Z")
+        write("weight", "2026-12-09", "weigh_in")
+        write("template", "2026-12-10", "routine", "entity")
+        write("wrong-role", "2026-12-11", role="entity")
+        write("private", "2026-12-12", privacy=0)
+        try:
+            assert ask("最近一次练腿是几号")["search_fallback"] == "timeout"
+            assert ask("上次没练什么")["search_fallback"] == "busy"
+            result = ask()
+            assert result["mode"] == "structured" and "search_fallback" not in result
+            assert result["search_plan"]["intent_source"] == "schema" and result["roles"] == ["fact"]
+            row, = result["results"]
+            assert row["entity_id"] == "latest" and row["completed_sets"] == 4
+            assert [item["sets"] for item in row["exercises"]] == [2, 2]
+            assert ask("我上一次健身练了啥？")["results"][0]["entity_id"] == "latest"
+            assert ask("最后一次训练是哪天", end="2026-12-07")["results"][0]["entity_id"] == "backfill"
+            assert ask("上次训练是什么时候", version=first)["results"][0]["entity_id"] == "older"
+            assert ask("2026年12月5日最后一次训练")["results"][0]["entity_id"] == "backfill"
+            assert ask("2026年12月5日最后一次训练", start="2026-12-06")["count"] == 0
+            assert ask("第一次训练")["results"][0]["entity_id"] == "older"
+            assert ask("最近一次称重是哪天")["results"][0]["entity_id"] == "weight"
+            assert ask("最新的训练模板")["results"][0]["entity_id"] == "template"
+            assert ask(roles=["entity"])["count"] == ask(evidence="cancelled")["count"] == 0
+            assert ask(lexical_only=True)["mode"] == "lexical"
+            assert len(calls) == 1
+            state = app.state.backend
+            gateway = ContinuumMCPGateway(vault=state.vault, index=state.index)
+            mcp = gateway.search(caller="cloud_agent", query=question, timezone_name="Asia/Shanghai")
+            assert mcp["search_plan"] == result["search_plan"]
+            assert mcp["results"][0]["entity_id"] == "latest" and mcp["redacted_count"] == 1
+        finally:
+            release.set()
 
 
 def test_search_warmup_and_timeout_keep_inference_admission_bounded(tmp_path):

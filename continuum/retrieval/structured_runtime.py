@@ -160,6 +160,12 @@ class StructuredPlanner:
                 # Cache the question draft only. Evidence verification can include private records.
                 provider = reader.complete_json
                 if "topic" in schema["properties"]:
+                    # A previous request may have finished after its caller timed out.
+                    # Reuse that draft even if a different inference is now running.
+                    try:
+                        return self._cached(messages, schema, max_tokens=max_tokens, reject_warming=True)
+                    except _CacheMiss:
+                        pass
                     provider = partial(self._complete, provider=reader.complete_json)
                 response = self._run(lambda: provider(messages, schema, max_tokens=max_tokens), deadline - monotonic())
             except PlanningUnavailable as exc:

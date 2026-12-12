@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
+from threading import Event
+from types import SimpleNamespace
 from typing import Any, Sequence
 
 import numpy as np
@@ -69,6 +72,44 @@ class _TopicMockEmbedder:
 
     def encode_query(self, query: str) -> np.ndarray:
         return self._vec(query)
+
+
+def test_slow_intent_keeps_semantic_recall_and_reuses_completed_draft(tmp_path):
+    release = Event()
+    calls = []
+
+    def complete(messages, schema, *, max_tokens):
+        calls.append(json.loads(messages[-1]["content"])["question"])
+        assert release.wait(5)
+        return {"topic": "手冲", "kind": "any", "dates": [], "evidence_phrase": "", "keys": {}}
+
+    model = SimpleNamespace(complete_json=complete, close=lambda: None)
+    app = create_backend_app(tmp_path, admin_token="test", embedder=_TopicMockEmbedder(),
+                             search_model=model, structured_timeout=0.1, enable_background_worker=False)
+    with TestClient(app, headers={"Authorization": "Bearer test"}) as client:
+        for domain in ("notes", "private"):
+            client.post("/v1/records", json={"entity_id": domain, "domain": domain, "kind": "note",
+                                              "summary": "周末手冲"}).raise_for_status()
+        question = "morning beverage"
+
+        def ask(query, **options):
+            response = client.post("/v1/search", json={"query": query, "domains": ["notes"], **options})
+            response.raise_for_status()
+            return response.json()
+
+        try:
+            assert ask("手冲")["search_plan"]["intent_source"] == "literal"
+            for query, reason in ((question, "timeout"), ("coffee today", "busy")):
+                result = ask(query)
+                assert result["search_fallback"] == reason and result["mode"] == "hybrid"
+                assert [item["entity_id"] for item in result["results"]] == ["notes"]
+            assert ask(question, lexical_only=True)["results"] == []
+        finally:
+            release.set()
+        assert _wait_until(lambda: client.get("/v1/status").json()["intent_search"] == "ready", timeout=3)
+        answer = ask(question)
+        assert "search_fallback" not in answer and answer["search_plan"]["intent_source"] == "model"
+        assert answer["search_plan"]["topic"] == "手冲" and calls == [question]
 
 
 def test_embedding_jobs_only_encode_the_claimed_revision(tmp_path, monkeypatch):

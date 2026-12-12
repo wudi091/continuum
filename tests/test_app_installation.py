@@ -57,6 +57,45 @@ def install_ledger(client: TestClient):
     return {"Authorization": f"Bearer {result['api_token']}"}
 
 
+def test_table_order_uses_authorized_contracts_without_a_model(tmp_path):
+    with TestClient(make_backend(tmp_path)) as client:
+        def install(domain, aliases):
+            response = client.put(f"/v1/apps/{domain}/installation", headers=ADMIN, json={
+                "domain": domain, "name": domain, "tables": {"entry": {
+                    "data_schema": {"title": "读书笔记", "type": "object", "properties": {"title": {"type": "string"}}},
+                    "search_aliases": aliases,
+                }},
+            })
+            response.raise_for_status()
+            return response.json()
+
+        account = install("reading", [])
+        reader = {"Authorization": "Bearer " + account["api_token"]}
+        for date in ("2026-12-05", "2026-12-01"):
+            client.post("/v1/records", headers=reader, json={
+                "domain": "reading", "kind": "entry", "occurred_at": date, "data": {"title": date},
+            }).raise_for_status()
+
+        def ask(query, headers=reader, **extra):
+            response = client.post("/v1/search", headers=headers, json={"query": query, **extra})
+            response.raise_for_status()
+            return response.json()
+
+        assert ask("查看最早一条读书笔记")["results"][0]["data"]["title"] == "2026-12-01"
+        install("reading", ["摘录", "阅读"])
+        install("library", ["摘录"])
+        question = "上次摘录了什么？"
+        assert ask(question)["results"][0]["data"]["title"] == "2026-12-05"
+        assert ask("最新一条记录", kind="entry")["search_plan"]["domain"] == "reading"
+        assert ask("上次摘录了什么科幻小说")["mode"] == "lexical"
+        assert ask("上次摘录和上上次相比")["mode"] == "lexical"
+        ambiguous = ask(question, headers=ADMIN)
+        assert ambiguous["structured"]["reason"] == "ambiguous_table" and not ambiguous["results"]
+        assert {item["domain"] for item in ambiguous["search_plan"]["table_choices"]} == {"reading", "library"}
+        assert ask(question, headers=ADMIN, domains=["library"])["count"] == 0
+        assert client.post("/v1/search", headers=reader, json={"query": question, "domains": ["library"]}).status_code == 403
+
+
 def test_installed_fields_and_local_ids_are_scoped_per_domain(tmp_path):
     seen = []
 

@@ -69,6 +69,14 @@ def search_bound(raw: str | None, zone: ZoneInfo, *, upper: bool) -> datetime | 
     return dt.astimezone(timezone.utc)
 
 
+def search_range(start: str | None, end: str | None, zone: ZoneInfo) -> tuple[datetime | None, datetime | None]:
+    lower = search_bound(start, zone, upper=False)
+    upper = search_bound(end, zone, upper=True)
+    if lower and upper and lower > upper:
+        raise ValueError("Invalid search time range")
+    return lower, upper
+
+
 def _decimal(value: re.Match[str]) -> str:
     digits = value[0]
     if all(char in _CHINESE_DIGITS for char in digits):

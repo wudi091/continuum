@@ -46,6 +46,7 @@ class RecordSearchPlan(BaseModel):
     end: datetime | None
     timezone: str
     evidence: EvidenceState | None
+    intent_source: Literal["model", "literal"] | None = None
     evidence_phrase: str | None = None
     evidence_source: Literal["request", "phrase", "model"] | None = None
     date_expression: str | None = None
@@ -155,6 +156,7 @@ def plan_record_search(
         first, last, expression = window.start, window.end, window.expression
     plan = RecordSearchPlan(
         topic=topic, start=first, end=last, timezone=timezone_name,
+        intent_source="model" if intent else None,
         evidence=None if evidence == "any" else evidence, evidence_source=source,
         evidence_phrase=phrase,
         date_expression=expression, date_windows=valid if len(valid) > 1 else None, unresolved_time=unresolved,
@@ -317,6 +319,7 @@ def lookup_records(
         result = search_records(index, direct, project_record=project, **scope)
         if question and any(question.lower() in project(row).get("text_summary", "").lower()
                             for row, _ in result[1]):
+            direct.intent_source = "literal"
             return direct, result
     plan = plan_record_search(query, **filters, intent_reader=reader)
     embedder, reranker = get_models() if get_models else (None, None)

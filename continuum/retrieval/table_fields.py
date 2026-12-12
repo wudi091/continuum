@@ -1,9 +1,11 @@
 """Translate installed table contracts into the same fields as native data adapters."""
 
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from functools import partial
 from typing import Any
 
+from continuum.domain.models import RecordRole
 from continuum.domain.table_schema import RegisteredTable
 from continuum.retrieval.structured_evidence import EvidenceField, FieldObservation
 
@@ -13,6 +15,15 @@ _OPERATIONS = {
     "integer": ("eq", "gte", "gt", "lte", "lt"),
     "boolean": ("exists",),
 }
+
+
+@dataclass(frozen=True)
+class TableView:
+    """Optional native semantics for a registered table with an opaque payload."""
+
+    aliases: tuple[str, ...] = ()
+    role: RecordRole | None = None
+    projection: EvidenceField | None = None
 
 
 def _observe(name: str, record: Mapping[str, Any], member: str) -> FieldObservation | None:

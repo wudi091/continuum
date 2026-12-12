@@ -12,6 +12,8 @@ const demoNames = new Map([["facilities", "设施维护"], ["canteen", "制度�
 const states = new Map([["planned", "已安排"], ["scheduled", "已安排"], ["completed", "已完成"],
   ["cancelled", "已取消"], ["canceled", "已取消"], ["any", "不限状态"]]);
 const modes = new Map([["hybrid", "混合检索"], ["lexical", "关键词检索"], ["filter", "条件筛选"], ["structured", "档案字段查询"], ["report", "跨表统计"]]);
+const intentSources = new Map([["literal", "原文直接命中，跳过模型解析"], ["model", "检索模型解析"], ["schema", "按表定义直接查询"]]);
+const orders = new Map([["latest", "按发生时间取最近一条"], ["earliest", "按发生时间取最早一条"]]);
 const modesHint = new Map([["model", "从问题中识别"], ["phrase", "原文状态短语"], ["request", "手动筛选"]]);
 const operators = new Map([["exists", "有记录"], ["contains", "包含"], ["eq", "等于"], ["gte", "至少"],
   ["gt", "大于"], ["lte", "至多"], ["lt", "小于"], ["in", "属于"], ["nin", "排除"], ["ne", "不等于"]]);
@@ -80,6 +82,20 @@ function recordName(row) {
   if (typeof title === "string" && title.trim()) return title.trim();
   const summary = row.summary || "";
   return /《([^》]+)》/u.exec(summary)?.[1] || summary.split(/[。！？\n]/u, 1)[0]?.trim() || row.entity_id;
+}
+
+function eventAnswer(row, timezone) {
+  const format = { timeZone: timezone, year: "numeric", month: "2-digit" };
+  if (row.time_precision !== "month") format.day = "2-digit";
+  if (["second", "minute"].includes(row.time_precision)) {
+    Object.assign(format, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  }
+  const when = new Intl.DateTimeFormat("sv-SE", format).format(new Date(row.occurred_at));
+  const parts = [when, recordName(row)];
+  if (Number.isInteger(row.completed_sets)) {
+    parts.push(`${row.exercises.length} 个动作`, `完成 ${row.completed_sets} 组`);
+  }
+  return parts.join(" · ");
 }
 
 function metadata(entries) {
@@ -169,7 +185,7 @@ function renderPlan(body, result) {
   if (!plan) return;
   const dates = (plan.date_windows || [plan]).map(rangeText).filter(Boolean).join("、");
   const status = stateLabel(plan.evidence);
-  const scope = labelDomain(body.domains?.[0]);
+  const scope = labelDomain(plan.domain || body.domains?.[0]);
   $("plan-line").textContent = [scope, dates || plan.date_expression || (plan.unresolved_time ? "日期待确认" : "时间不限"),
     status || "状态不限"].join(" / ");
   const example = demo && !body.version && !body.start && !body.end && !body.evidence && !body.lexical_only &&
@@ -181,6 +197,8 @@ function renderPlan(body, result) {
   ).join("、");
   $("plan-fields").replaceChildren(...metadata([
     ["检索主题", plan.topic], ["检索方式", modes.get(result.mode)], ["档案快照", "v" + result.archive_version],
+    ["问题解析", body.lexical_only ? "手动选择关键词" : intentSources.get(plan.intent_source)],
+    ["记录表", plan.kind], ["排序依据", orders.get(plan.order)],
     ["事件日期", plan.date_expression || dates], ["时区", plan.timezone],
     ["状态来源", modesHint.get(plan.evidence_source)], ["识别依据", plan.evidence_phrase], ["档案条件", filters],
     ["日期说明", plan.unresolved_time ? "有日期未能解析，可手动选择时间。" : ""],
@@ -192,6 +210,32 @@ function renderPlan(body, result) {
 function setResultState(title, description, action = null) {
   $("result-state").replaceChildren(element("h3", title), element("p", description), ...(action ? [action] : []));
   $("result-state").hidden = false;
+}
+
+function showFallback(body, result) {
+  const reason = result.search_fallback;
+  const [title] = queryStates.get(reason) || queryStates.get("unavailable");
+  const method = result.mode === "hybrid" ? "关键词和向量检索" : modes.get(result.mode);
+  const message = `本次先用${method}查找档案，请核对日期和状态条件。`;
+  const retry = button("重试模型解析", () => repeat(body));
+  setResultState(title, message, retry);
+  if (demo || !["timeout", "busy", "warming"].includes(reason)) return;
+
+  async function checkReady() {
+    if (shown?.result !== result) return;
+    try {
+      const status = await sdk.status({ signal: AbortSignal.timeout(8000) });
+      if (shown?.result !== result) return;
+      if (["busy", "warming"].includes(status.intent_search)) {
+        setTimeout(checkReady, 5000);
+      } else if (status.intent_search === "ready") {
+        setResultState("模型已就绪", message, retry);
+      }
+    } catch {
+      // The manual retry remains available if the status request fails.
+    }
+  }
+  setTimeout(checkReady, 3000);
 }
 
 function chooseSource({ phrase, sources }, plan, body) {
@@ -509,6 +553,9 @@ async function runSearch(body) {
     $("run-status").textContent = answer?.operation === "sum" && Number.isInteger(answer.value)
       ? `合计 ${answer.value} ${answer.unit}（${answer.matched_records} 条档案）`
       : result.results.length ? "显示 " + result.results.length + " 条档案" : "未找到匹配档案";
+    if (answer?.operation === "list" && result.results.length === 1 && orders.has(result.search_plan.order)) {
+      $("run-status").textContent = eventAnswer(result.results[0], result.search_plan.timezone);
+    }
     renderPlan(body, result);
     renderHits(result);
     if (answer?.operation === "report") {
@@ -521,6 +568,15 @@ async function runSearch(body) {
       } else {
         setResultState("请确认分组和指标", answer.message, openAnswer ? button("配置跨表统计", () => $("open-report").click()) : null);
       }
+    } else if (answer?.reason === "ambiguous_table") {
+      $("run-status").textContent = "请选择记录来源";
+      const choices = element("div", "", "report-actions");
+      for (const { domain, kind } of result.search_plan.table_choices) {
+        choices.append(button(labelDomain(domain) + " / " + kind, () => repeat({
+          ...body, domains: [domain], kind, version: result.archive_version || undefined
+        })));
+      }
+      setResultState("有多个匹配的记录表", "选择后将按同一档案快照查询。", choices);
     } else if (answer?.operation === "unresolved") {
       const [title, description] = queryStates.get(answer.reason) || queryStates.get("unsupported");
       $("run-status").textContent = title;
@@ -528,8 +584,7 @@ async function runSearch(body) {
         button("用关键词查原始档案", () => repeat({ ...body, lexical_only: true }));
       setResultState(title, description, action);
     } else if (result.search_fallback) {
-      const [title] = queryStates.get(result.search_fallback) || queryStates.get("unavailable");
-      setResultState(title, result.results.length ? "下方是本次原始检索找到的档案。" : "本次原始检索没有找到匹配档案。");
+      showFallback(body, result);
     } else if (answer?.unverified_records) {
       setResultState(`有 ${answer.unverified_records} 条档案缺少筛选依据`,
         result.results.length ? "下方是已经核实的记录。" : "暂时无法确认是否有匹配记录。");

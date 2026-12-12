@@ -11,6 +11,8 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from continuum.domain.models import RecordRole
+from continuum.domain.table_schema import EvidenceState
 from continuum.retrieval.calendar import calendar_mentions, resolve_calendar
 from continuum.retrieval.intent_reader import _object
 from continuum.retrieval.structured_evidence import (
@@ -22,6 +24,7 @@ from continuum.retrieval.structured_evidence import (
     ground_exclusion,
     read_field_observation,
 )
+from continuum.retrieval.table_fields import TableView
 
 
 class _Filter(FieldCondition):
@@ -69,6 +72,45 @@ class StructuredQuery:
     measure: EvidenceField | None = None
     member: str = ""
     measure_label: str = ""
+    view: TableView | None = None
+
+    def selection(
+        self, question: str, zone: ZoneInfo, bounds: tuple[datetime | None, datetime | None],
+        roles: list[RecordRole], evidence: EvidenceState | Literal["any"] | None,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Apply caller constraints to either planner's output and explain the actual selection."""
+        start_at, end_at = bounds
+        windows = []
+        for lower, upper in self.windows or ((None, None),):
+            lo = max((bound for bound in (lower, start_at) if bound is not None), default=None)
+            hi = min((bound for bound in (upper, end_at) if bound is not None), default=None)
+            if lo is None or hi is None or lo <= hi:
+                windows.append((lo, hi))
+        if self.view and self.view.role:
+            roles = [role for role in roles if role == self.view.role]
+        scope = dict(domains=[self.domain], event_type=self.kind, roles=roles, time_windows=tuple(windows),
+                     evidence=None if evidence == "any" else evidence,
+                     sort="occurred_at" if self.order == "earliest" else "-occurred_at")
+        explanation = dict(topic=question, timezone=zone.key, evidence=evidence, domain=self.domain, kind=self.kind,
+                           order=self.order, intent_source="schema" if self.view else "model",
+                           date_windows=[{"start": lo.isoformat() if lo else None, "end": hi.isoformat() if hi else None}
+                                         for lo, hi in windows])
+        if not windows:
+            explanation["date_expression"] = "日期条件没有交集"
+        return scope, explanation
+
+    def projector(self, fields: Mapping[str, EvidenceField]) -> Callable | None:
+        specs = [spec for spec in fields.values() if spec.project is not None
+                 and (spec.domain, spec.kind) == (self.domain, self.kind)]
+        if not specs and self.view and self.view.projection:
+            specs.append(self.view.projection)
+        if not specs:
+            return None
+
+        def project(row: Mapping[str, Any]) -> dict[str, Any]:
+            return {key: value for spec in specs for key, value in spec.project(row, spec).items()}
+
+        return project
 
 
 _INSTRUCTIONS = (
