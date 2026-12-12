@@ -59,11 +59,11 @@ def install_ledger(client: TestClient):
 
 def test_table_order_uses_authorized_contracts_without_a_model(tmp_path):
     with TestClient(make_backend(tmp_path)) as client:
-        def install(domain, aliases):
+        def install(domain, aliases, topics=()):
             response = client.put(f"/v1/apps/{domain}/installation", headers=ADMIN, json={
                 "domain": domain, "name": domain, "tables": {"entry": {
                     "data_schema": {"title": "读书笔记", "type": "object", "properties": {"title": {"type": "string"}}},
-                    "search_aliases": aliases,
+                    "search_aliases": aliases, "search_summary_terms": list(topics),
                 }},
             })
             response.raise_for_status()
@@ -74,6 +74,7 @@ def test_table_order_uses_authorized_contracts_without_a_model(tmp_path):
         for date in ("2026-12-05", "2026-12-01"):
             client.post("/v1/records", headers=reader, json={
                 "domain": "reading", "kind": "entry", "occurred_at": date, "data": {"title": date},
+                "summary": "科幻小说" if date == "2026-12-01" else "旅行日记",
             }).raise_for_status()
 
         def ask(query, headers=reader, **extra):
@@ -87,8 +88,14 @@ def test_table_order_uses_authorized_contracts_without_a_model(tmp_path):
         question = "上次摘录了什么？"
         assert ask(question)["results"][0]["data"]["title"] == "2026-12-05"
         assert ask("最新一条记录", kind="entry")["search_plan"]["domain"] == "reading"
-        assert ask("上次摘录了什么科幻小说")["mode"] == "lexical"
-        assert ask("上次摘录和上上次相比")["mode"] == "lexical"
+        novel = ask("上次摘录了什么科幻小说")
+        assert novel["structured"]["reason"] == "uncertain_conditions" and not novel["results"]
+        install("reading", ["摘录", "阅读"], ["科幻小说"])
+        novel = ask("上次摘录了什么科幻小说")
+        assert novel["search_plan"]["summary_contains"] == "科幻小说"
+        assert novel["results"][0]["data"]["title"] == "2026-12-01"
+        comparison = ask("上次摘录和上上次相比")
+        assert comparison["structured"]["reason"] == "uncertain_conditions" and not comparison["results"]
         ambiguous = ask(question, headers=ADMIN)
         assert ambiguous["structured"]["reason"] == "ambiguous_table" and not ambiguous["results"]
         assert {item["domain"] for item in ambiguous["search_plan"]["table_choices"]} == {"reading", "library"}

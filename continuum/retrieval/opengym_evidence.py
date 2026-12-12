@@ -103,8 +103,11 @@ def _session_detail(record: Mapping[str, Any], spec: EvidenceField) -> dict[str,
 
 
 _VIEWS = {
-    "session": TableView(("训练", "锻炼", "健身", "练", "练习", "动作", "workout"), RecordRole.FACT,
-                         opengym_evidence_fields({})["session.sets"]),
+    "session": TableView(
+        ("训练", "锻炼", "健身", "健身房", "练", "练习", "撸铁", "运动", "workout"), RecordRole.FACT,
+        opengym_evidence_fields({})["session.sets"],
+        summary_terms=("推日", "拉日", "腿日", "全身", "上肢", "下肢", "胸", "肩", "背", "腿", "腹", "臀", "二头", "三头"),
+    ),
     "weigh_in": TableView(("称重", "称体重", "体重"), RecordRole.FACT),
     "routine": TableView(("训练模板", "模板"), RecordRole.ENTITY),
 }

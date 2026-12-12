@@ -12,6 +12,7 @@ from referencing.jsonschema import DRAFT202012
 
 
 EvidenceState = Literal["planned", "completed", "cancelled"]
+SearchTerm = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
 
 
 class InvalidRecord(ValueError):
@@ -41,8 +42,11 @@ class TableDefinition(BaseModel):
 
     data_schema: dict[str, Any]
     references: dict[str, str] = Field(default_factory=dict)
-    search_aliases: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]] = Field(
+    search_aliases: list[SearchTerm] = Field(
         default_factory=list, max_length=32, description="Names and verbs referring to records of this table.",
+    )
+    search_summary_terms: list[SearchTerm] = Field(
+        default_factory=list, max_length=128, description="Literal topics that can filter the visible record summary.",
     )
     search_fields: dict[str, SearchField] = Field(default_factory=dict)
     search_evidence: dict[EvidenceState, dict[str, str | int | float | bool | None]] = Field(
@@ -121,6 +125,7 @@ class TableDefinition(BaseModel):
             json.dumps(previous.data_schema, sort_keys=True) == json.dumps(restricted, sort_keys=True)
             and {key: value for key, value in self.references.items() if key in fields} == previous.references
             and set(previous.search_aliases).issubset(self.search_aliases)
+            and set(previous.search_summary_terms).issubset(self.search_summary_terms)
             and all(self.search_fields.get(key) == value for key, value in previous.search_fields.items())
             and Draft202012Validator({"const": previous.search_evidence}).is_valid({
                 key: self.search_evidence[key] for key in previous.search_evidence.keys() & self.search_evidence.keys()

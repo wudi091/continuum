@@ -199,20 +199,28 @@ class ContinuumMCPGateway:
         default_roles = [RecordRole.FACT, RecordRole.ENTITY]
 
         match_quotes: dict[str, str] = {}
-        candidates = table_query_candidates(self.index, query or "", eff_domains, kind, timezone_name)
-        if len(candidates) > 1:
+        candidates = table_query_candidates(self.index, query or "", eff_domains, kind, timezone_name,
+                                            lambda: (self.embedder, self.reranker))
+        structured = None
+        if candidates and (len(candidates) > 1 or candidates[0].mode == "clarify"):
             mode, matched, blocked_count = "structured", [], 0
-            search_plan = dict(topic=query, timezone=timezone_name, evidence=evidence, intent_source="schema",
+            structured = dict(operation="unresolved", reason="ambiguous_table" if len(candidates) > 1 else "uncertain_conditions")
+            search_plan = dict(topic=query, timezone=timezone_name, evidence=evidence, intent_source=candidates[0].source,
                                table_choices=table_choices(candidates))
         elif candidates:
             ordered, = candidates
             zone = search_timezone(timezone_name)
             selection, search_plan = ordered.selection(query, zone, search_range(start, end, zone), default_roles, evidence)
             selection.update(tags=tags, archive_version=target_ver)
-            events, visible, _ = self.index.query_records(**selection, max_privacy_level=priv_floor, limit=1,
-                                                         count_total=priv_floor > PrivacyLevel.L0_LOCAL_ONLY)
+            events, visible, _ = self.index.query_records(
+                **selection, max_privacy_level=priv_floor, limit=ordered.page_size(clamped_limit),
+                count_total=ordered.order == "all" or priv_floor > PrivacyLevel.L0_LOCAL_ONLY,
+            )
+            structured = dict(operation=ordered.mode, matched_records=visible if ordered.order == "all" else len(events))
+            if ordered.mode == "count":
+                structured.update(value=visible, unit="条")
             mode, matched, blocked_count = "structured", [(event, None) for event in events], 0
-            if priv_floor > PrivacyLevel.L0_LOCAL_ONLY:
+            if priv_floor > PrivacyLevel.L0_LOCAL_ONLY and not ordered.summary_contains:
                 _, total, _ = self.index.query_records(**selection, limit=0)
                 blocked_count = total - visible
         else:
@@ -252,6 +260,7 @@ class ContinuumMCPGateway:
             "privacy_floor": int(priv_floor),
             "mode": mode,
             "search_plan": search_plan,
+            **({"structured": structured} if structured else {}),
             "count": len(items),
             "redacted_count": total_redacted,
             "results": items,

@@ -24,6 +24,7 @@ class TableView:
     aliases: tuple[str, ...] = ()
     role: RecordRole | None = None
     projection: EvidenceField | None = None
+    summary_terms: tuple[str, ...] = ()
 
 
 def _observe(name: str, record: Mapping[str, Any], member: str) -> FieldObservation | None:

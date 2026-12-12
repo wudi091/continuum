@@ -12,8 +12,8 @@ const demoNames = new Map([["facilities", "设施维护"], ["canteen", "制度�
 const states = new Map([["planned", "已安排"], ["scheduled", "已安排"], ["completed", "已完成"],
   ["cancelled", "已取消"], ["canceled", "已取消"], ["any", "不限状态"]]);
 const modes = new Map([["hybrid", "混合检索"], ["lexical", "关键词检索"], ["filter", "条件筛选"], ["structured", "档案字段查询"], ["report", "跨表统计"]]);
-const intentSources = new Map([["literal", "原文直接命中，跳过模型解析"], ["model", "检索模型解析"], ["schema", "按表定义直接查询"]]);
-const orders = new Map([["latest", "按发生时间取最近一条"], ["earliest", "按发生时间取最早一条"]]);
+const intentSources = new Map([["literal", "原文直接命中，跳过模型解析"], ["model", "检索模型解析"],
+  ["schema", "按表定义直接查询"], ["offline", "本地语义分类，按表查询"]]);
 const modesHint = new Map([["model", "从问题中识别"], ["phrase", "原文状态短语"], ["request", "手动筛选"]]);
 const operators = new Map([["exists", "有记录"], ["contains", "包含"], ["eq", "等于"], ["gte", "至少"],
   ["gt", "大于"], ["lte", "至多"], ["lt", "小于"], ["in", "属于"], ["nin", "排除"], ["ne", "不等于"]]);
@@ -40,6 +40,7 @@ let shown = null;
 let selected = null;
 let activeHistory = null;
 let snapshot = null;
+let hasTableSearch = false;
 let openAnswer;
 
 function element(tag, text = "", cls = "") {
@@ -180,14 +181,22 @@ function rangeText({ start, end }) {
   return to ? "截至 " + to : "";
 }
 
+function orderText({ order, take = 1, offset = 0 }) {
+  if (order !== "latest" && order !== "earliest") return "";
+  const descending = order === "latest";
+  if (offset) return `按发生时间取${descending ? "倒数" : ""}第 ${offset + 1} 条`;
+  return `按发生时间取${descending ? "最近" : "最早"}${take === 1 ? "一" : take}条`;
+}
+
 function renderPlan(body, result) {
   const plan = result.search_plan;
   if (!plan) return;
   const dates = (plan.date_windows || [plan]).map(rangeText).filter(Boolean).join("、");
   const status = stateLabel(plan.evidence);
   const scope = labelDomain(plan.domain || body.domains?.[0]);
+  const summary = plan.summary_contains ? `摘要包含“${plan.summary_contains}”` : "";
   $("plan-line").textContent = [scope, dates || plan.date_expression || (plan.unresolved_time ? "日期待确认" : "时间不限"),
-    status || "状态不限"].join(" / ");
+    status || "状态不限", summary].filter(Boolean).join(" / ");
   const example = demo && !body.version && !body.start && !body.end && !body.evidence && !body.lexical_only &&
     presets.find((item) => item.query === body.query && item.domain === body.domains?.[0]);
   const actual = new Set(result.results.map((row) => row.entity_id));
@@ -198,7 +207,7 @@ function renderPlan(body, result) {
   $("plan-fields").replaceChildren(...metadata([
     ["检索主题", plan.topic], ["检索方式", modes.get(result.mode)], ["档案快照", "v" + result.archive_version],
     ["问题解析", body.lexical_only ? "手动选择关键词" : intentSources.get(plan.intent_source)],
-    ["记录表", plan.kind], ["排序依据", orders.get(plan.order)],
+    ["记录表", plan.kind], ["排序依据", orderText(plan)], ["主题条件", summary],
     ["事件日期", plan.date_expression || dates], ["时区", plan.timezone],
     ["状态来源", modesHint.get(plan.evidence_source)], ["识别依据", plan.evidence_phrase], ["档案条件", filters],
     ["日期说明", plan.unresolved_time ? "有日期未能解析，可手动选择时间。" : ""],
@@ -210,6 +219,18 @@ function renderPlan(body, result) {
 function setResultState(title, description, action = null) {
   $("result-state").replaceChildren(element("h3", title), element("p", description), ...(action ? [action] : []));
   $("result-state").hidden = false;
+}
+
+function tableActions(target, filters) {
+  const actions = element("div", "", "report-actions");
+  for (const query of ["最新一条记录", "最早一条记录", "全部记录", "记录总数"]) {
+    actions.append(button(query, () => {
+      const { domain, kind } = target();
+      const { start, end, evidence, version } = filters();
+      repeat({ query, domains: [domain], kind, timezone: zone, top_k: 12, start, end, evidence, version });
+    }));
+  }
+  return actions;
 }
 
 function showFallback(body, result) {
@@ -519,7 +540,7 @@ async function runSearch(body) {
   updateFilters();
   clearDetail();
   $("starter").hidden = true;
-  $("show-examples").hidden = !demo;
+  $("show-examples").hidden = !demo && !hasTableSearch;
   $("results").hidden = false;
   $("results").setAttribute("aria-busy", "true");
   $("form-error").hidden = true;
@@ -553,8 +574,13 @@ async function runSearch(body) {
     $("run-status").textContent = answer?.operation === "sum" && Number.isInteger(answer.value)
       ? `合计 ${answer.value} ${answer.unit}（${answer.matched_records} 条档案）`
       : result.results.length ? "显示 " + result.results.length + " 条档案" : "未找到匹配档案";
-    if (answer?.operation === "list" && result.results.length === 1 && orders.has(result.search_plan.order)) {
+    if (answer?.operation === "count") {
+      const sample = answer.value > result.count ? `，下方显示 ${result.count} 条` : "";
+      $("run-status").textContent = `共 ${answer.value} 条记录${sample}`;
+    } else if (answer?.operation === "list" && result.results.length === 1 && orderText(result.search_plan)) {
       $("run-status").textContent = eventAnswer(result.results[0], result.search_plan.timezone);
+    } else if (answer?.operation === "list" && answer.matched_records > result.count) {
+      $("run-status").textContent = `共 ${answer.matched_records} 条记录，显示最近 ${result.count} 条`;
     }
     renderPlan(body, result);
     renderHits(result);
@@ -568,6 +594,12 @@ async function runSearch(body) {
       } else {
         setResultState("请确认分组和指标", answer.message, openAnswer ? button("配置跨表统计", () => $("open-report").click()) : null);
       }
+    } else if (answer?.reason === "uncertain_conditions") {
+      const [target] = result.search_plan.table_choices;
+      $("run-status").textContent = "需要确认查询条件";
+      const actions = tableActions(() => target, () => ({ ...body, version: result.archive_version || undefined }));
+      setResultState(`${labelDomain(target.domain)} / ${target.kind}`,
+        "原问题有条件无法确认。可修改问题，或只按手动筛选条件重新查这张表。", actions);
     } else if (answer?.reason === "ambiguous_table") {
       $("run-status").textContent = "请选择记录来源";
       const choices = element("div", "", "report-actions");
@@ -588,7 +620,7 @@ async function runSearch(body) {
     } else if (answer?.unverified_records) {
       setResultState(`有 ${answer.unverified_records} 条档案缺少筛选依据`,
         result.results.length ? "下方是已经核实的记录。" : "暂时无法确认是否有匹配记录。");
-    } else if (!result.results.length) {
+    } else if (!result.results.length && answer?.operation !== "count") {
       const filtered = body.domains || body.start || body.end || body.evidence || body.version || body.lexical_only;
       setResultState("本次条件下没有命中", "可以调整查询措辞、档案库或事件日期。",
         filtered ? button("清空筛选并重查", () => repeat({ query: body.query, timezone: zone, top_k: 12 })) : null);
@@ -698,7 +730,7 @@ function showScopes(names, records = []) {
     const select = button(label, () => {
       if (!ready || activeSearch) return;
       $("scope").value = domain;
-      updateFilters();
+      $("scope").dispatchEvent(new Event("change", { bubbles: true }));
       $("query").focus();
     }, "scope-item");
     select.value = domain;
@@ -744,6 +776,36 @@ function showExamples(fixture) {
   }
 }
 
+function showTableSearch(tables) {
+  const starter = $("starter-content");
+  hasTableSearch = tables.some(table => table.search_label);
+  $("show-examples").textContent = "按表查询";
+  const picker = element("select");
+  picker.setAttribute("aria-label", "选择记录表");
+  const actions = tableActions(() => tables[picker.value], () => ({
+    start: $("date-from").value || undefined, end: $("date-to").value || undefined,
+    evidence: $("evidence").value || undefined, version: snapshot ?? undefined,
+  }));
+  function refresh() {
+    picker.replaceChildren();
+    tables.forEach(({ domain, search_label }, index) => {
+      if (search_label && (!$("scope").value || domain === $("scope").value)) {
+        picker.add(new Option(labelDomain(domain) + " / " + search_label, index));
+      }
+    });
+    const label = tables[picker.value]?.search_label;
+    $("query").placeholder = label ? `例如：这个月有几次${label}？` : "输入想查的事情、时间或记录编号";
+    $("starter-heading").textContent = label ? "按表查询" : domains.size ? "开始检索" : "档案库为空";
+    if (label) starter.replaceChildren(picker, actions);
+    else starter.textContent = domains.size ? "输入事项、文档名称或编号。" : "接入档案后，这里可以按时间、状态和正文检索。";
+  }
+  $("scope").addEventListener("change", refresh);
+  picker.addEventListener("change", () => {
+    $("query").placeholder = `例如：这个月有几次${tables[picker.value].search_label}？`;
+  });
+  refresh();
+}
+
 async function boot() {
   $("admin-link").hidden = demo;
   try {
@@ -762,10 +824,7 @@ async function boot() {
       const catalog = await sdk.schemas({}, { signal: AbortSignal.timeout(12_000) });
       showScopes(catalog.domains || []);
       openAnswer = enableReports(catalog.tables || [], { sdk, zone, version: () => snapshot, element, button, metadata, recordName, recordMeta });
-      if (catalog.tables?.length) $("query").placeholder = "例如：上个月哪个项目花钱最多？投入了多少工时？还有哪些任务没完成？";
-      $("starter-heading").textContent = domains.size ? "开始检索" : "档案库为空";
-      $("starter-content").textContent = domains.size ? "输入事项、文档名称或编号。"
-        : "接入档案后，这里可以按时间、状态和正文检索。";
+      showTableSearch(catalog.tables || []);
       $("environment").textContent = "已登录";
     }
     ready = true;
@@ -813,6 +872,7 @@ $("stop").addEventListener("click", () => {
 });
 $("latest").addEventListener("click", () => replay(null));
 $("show-examples").addEventListener("click", () => {
+  if (!demo) $("scope").dispatchEvent(new Event("change"));
   $("starter").hidden = false;
   $("show-examples").hidden = true;
   focusSection("starter-heading");

@@ -80,7 +80,7 @@ from continuum.retrieval.structured_evidence import EvidenceField, field_citatio
 from continuum.retrieval.structured_query import StructuredQuery, execute_structured_query
 from continuum.retrieval.structured_runtime import PlanningUnavailable, StructuredPlanner
 from continuum.retrieval.table_fields import table_fields
-from continuum.retrieval.table_query import table_choices, table_query_candidates
+from continuum.retrieval.table_query import table_choices, table_label, table_query_candidates
 from continuum.vault.store import VaultStore, classify_media_kind
 from continuum.worker.runner import AsyncJobWorker
 
@@ -1456,7 +1456,7 @@ def create_backend_app(
         domains = _resolve_read_domains(client, [domain] if domain is not None else None)
         tables = state.index.list_table_schemas(domains, kind=kind, schema_version=schema_version)
         return {
-            "tables": [table.model_dump(mode="json") for table in tables],
+            "tables": [dict(table.model_dump(mode="json"), search_label=table_label(table)) for table in tables],
             "domains": state.index.list_domains(domains),
         }
 
@@ -2405,11 +2405,11 @@ def create_backend_app(
         search_plan: dict[str, Any] = {"topic": req.query, "timezone": zone.key, "evidence": req.evidence}
         plan = None
         if candidates:
-            if len(candidates) == 1:
+            if len(candidates) == 1 and candidates[0].mode != "clarify":
                 plan, = candidates
             else:
-                reason = "ambiguous_table"
-                search_plan.update(intent_source="schema", table_choices=table_choices(candidates))
+                reason = "ambiguous_table" if len(candidates) > 1 else "uncertain_conditions"
+                search_plan.update(intent_source=candidates[0].source, table_choices=table_choices(candidates))
         else:
             try:
                 plan = planner.plan(req.query, fields, zone)
@@ -2426,7 +2426,7 @@ def create_backend_app(
             roles = selection["roles"]
             paged_list = plan.order == "all" and not plan.filters and plan.measure is None
             scan = not paged_list and (plan.order == "all" or bool(plan.filters))
-            read_limit = structured_record_limit if scan else req.top_k if paged_list else 1
+            read_limit = structured_record_limit if scan else plan.page_size(req.top_k)
             events, available, _ = state.index.query_records(
                 **selection, archive_version=version, max_privacy_level=client.max_privacy_level,
                 limit=read_limit, count_total=scan or paged_list,
@@ -2440,6 +2440,8 @@ def create_backend_app(
                 )
                 if paged_list:
                     structured["matched_records"] = available
+                if plan.mode == "count":
+                    structured.update(value=available, unit="条")
 
         structured["elapsed_ms"] = round((time.perf_counter() - started) * 1000)
         state.index.record_audit(
@@ -2462,14 +2464,6 @@ def create_backend_app(
         eff_roles = _parse_roles(req.roles) if req.roles is not None else [RecordRole.FACT, RecordRole.ENTITY]
         target_ver = req.version if req.version is not None else state.index.get_active_version()
 
-        if not req.lexical_only:
-            try:
-                candidates = table_query_candidates(state.index, req.query, eff_domains, req.kind, req.timezone)
-            except ValueError as exc:
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
-            if candidates:
-                return search_structured_records(req, client, field_catalogue, eff_roles, target_ver, candidates)
-
         if not req.lexical_only and not req.kind and req.roles is None and req.evidence in (None, "any"):
             question = req.query
             if req.previous_query and (req.report_sources or report_dimension(req.previous_query)):
@@ -2489,6 +2483,15 @@ def create_backend_app(
                                          target_ver, allow_saved=scopes is None or "kv" in scopes)
                 except ValueError as exc:
                     raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        if not req.lexical_only:
+            try:
+                candidates = table_query_candidates(state.index, req.query, eff_domains, req.kind, req.timezone,
+                                                    state.get_retrieval_models)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            if candidates:
+                return search_structured_records(req, client, field_catalogue, eff_roles, target_ver, candidates)
 
         native_scope = False
         fields = {} if req.lexical_only else search_fields(eff_domains, req.kind)

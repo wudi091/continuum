@@ -63,7 +63,7 @@ class _AggregationReview(BaseModel):
 
 @dataclass(frozen=True)
 class StructuredQuery:
-    mode: Literal["list", "sum"]
+    mode: Literal["list", "sum", "count", "clarify"]
     domain: str
     kind: str
     windows: tuple[tuple[datetime | None, datetime | None], ...]
@@ -73,6 +73,13 @@ class StructuredQuery:
     member: str = ""
     measure_label: str = ""
     view: TableView | None = None
+    source: Literal["model", "schema", "offline"] = "model"
+    summary_contains: str | None = None
+    take: int = 1
+    offset: int = 0
+
+    def page_size(self, limit: int) -> int:
+        return limit if self.order == "all" else min(limit, self.take)
 
     def selection(
         self, question: str, zone: ZoneInfo, bounds: tuple[datetime | None, datetime | None],
@@ -89,14 +96,19 @@ class StructuredQuery:
         if self.view and self.view.role:
             roles = [role for role in roles if role == self.view.role]
         scope = dict(domains=[self.domain], event_type=self.kind, roles=roles, time_windows=tuple(windows),
+                     summary_contains=self.summary_contains, offset=self.offset,
                      evidence=None if evidence == "any" else evidence,
                      sort="occurred_at" if self.order == "earliest" else "-occurred_at")
         explanation = dict(topic=question, timezone=zone.key, evidence=evidence, domain=self.domain, kind=self.kind,
-                           order=self.order, intent_source="schema" if self.view else "model",
+                           order=self.order, intent_source=self.source,
                            date_windows=[{"start": lo.isoformat() if lo else None, "end": hi.isoformat() if hi else None}
                                          for lo, hi in windows])
         if not windows:
             explanation["date_expression"] = "日期条件没有交集"
+        if self.summary_contains:
+            explanation["summary_contains"] = self.summary_contains
+        if self.order != "all":
+            explanation.update(take=self.take, offset=self.offset)
         return scope, explanation
 
     def projector(self, fields: Mapping[str, EvidenceField]) -> Callable | None:
@@ -310,7 +322,7 @@ def execute_structured_query(
                 obj.update(project_record(obj))
             results.append(obj)
             redacted_total += redacted
-        if plan.order != "all":
+        if plan.order != "all" and count >= plan.take:
             break
 
     if unverified and (plan.measure is not None or plan.order != "all"):

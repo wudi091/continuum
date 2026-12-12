@@ -2,9 +2,11 @@ import json
 from threading import Event
 from time import monotonic, sleep
 
+import pytest
 from fastapi.testclient import TestClient
 
 from continuum.api.backend import create_backend_app
+from continuum.config import default_models_dir
 from continuum.mcp_server.gateway import ContinuumMCPGateway
 from continuum.retrieval.opengym_evidence import opengym_evidence_fields
 
@@ -266,10 +268,10 @@ def test_ordered_lookup_uses_registered_views_while_model_busy(tmp_path):
         })
         reader = {"Authorization": "Bearer " + grant.json()["api_token"]}
 
-        def write(entity, at, kind="session", role="fact", privacy=1, entries=None):
+        def write(entity, at, kind="session", role="fact", privacy=1, entries=None, title=None):
             response = client.post("/v1/records", headers=admin, json={
                 "entity_id": entity, "domain": "workout", "kind": kind, "role": role, "occurred_at": at,
-                "summary": entity, "privacy_level": privacy, "data": {"key": entity, "value": {"entries": entries or []}},
+                "summary": title or entity, "privacy_level": privacy, "data": {"key": entity, "value": {"entries": entries or []}},
             })
             response.raise_for_status()
             return response.json()["archive_version"]
@@ -281,7 +283,7 @@ def test_ordered_lookup_uses_registered_views_while_model_busy(tmp_path):
             response.raise_for_status()
             return response.json()
 
-        first = write("older", "2026-12-04T01:00:00Z")
+        first = write("older", "2026-12-04T01:00:00Z", title="腿日")
         write("latest", "2026-12-07T16:09:15Z", entries=[
             {"id": "a", "sets": [{"done": True}, {"done": False}]},
             {"id": "b", "sets": [{"done": True}, {"done": True}]},
@@ -291,10 +293,20 @@ def test_ordered_lookup_uses_registered_views_while_model_busy(tmp_path):
         write("weight", "2026-12-09", "weigh_in")
         write("template", "2026-12-10", "routine", "entity")
         write("wrong-role", "2026-12-11", role="entity")
-        write("private", "2026-12-12", privacy=0)
+        write("private", "2026-12-12", privacy=0, title="腿日")
         try:
-            assert ask("最近一次练腿是几号")["search_fallback"] == "timeout"
-            assert ask("上次没练什么")["search_fallback"] == "busy"
+            assert ask("什么时候买的弹力带")["search_fallback"] == "timeout"
+            assert ask("护腕放在哪里")["search_fallback"] == "busy"
+            assert ask("上次没练什么")["structured"]["reason"] == "uncertain_conditions"
+            assert ask("最近一次练腿是几号")["results"][0]["entity_id"] == "older"
+            assert ask("上次练胸")["count"] == 0
+            assert ask("上上次练了什么")["results"][0]["entity_id"] == "backfill"
+            assert ask("倒数第三次训练")["results"][0]["entity_id"] == "older"
+            assert ask("第二次训练")["results"][0]["entity_id"] == "backfill"
+            assert [r["entity_id"] for r in ask("最近两次训练")["results"]] == ["latest", "backfill"]
+            count = ask("2026年12月练了几次", top_k=1)
+            assert count["structured"]["value"] == 3 and count["count"] == 1
+            assert ask("训练次数", version=first)["structured"]["value"] == 1
             result = ask()
             assert result["mode"] == "structured" and "search_fallback" not in result
             assert result["search_plan"]["intent_source"] == "schema" and result["roles"] == ["fact"]
@@ -317,8 +329,50 @@ def test_ordered_lookup_uses_registered_views_while_model_busy(tmp_path):
             mcp = gateway.search(caller="cloud_agent", query=question, timezone_name="Asia/Shanghai")
             assert mcp["search_plan"] == result["search_plan"]
             assert mcp["results"][0]["entity_id"] == "latest" and mcp["redacted_count"] == 1
+            assert gateway.search(caller="cloud_agent", query="训练次数", limit=1)["structured"]["value"] == 3
+            assert gateway.search(caller="cloud_agent", query="最近两次训练")["count"] == 2
         finally:
             release.set()
+
+
+def test_offline_event_intents_transfer_across_installed_apps_without_document_ranking(tmp_path, monkeypatch):
+    directory = default_models_dir() / "embeddings" / "bge-small-zh-v1.5"
+    if not (directory / "model.onnx").is_file():
+        pytest.skip("Local BGE encoder required")
+    from continuum.retrieval.embedder import LocalONNXEmbedder
+
+    encoder = LocalONNXEmbedder(directory)
+    app = create_backend_app(tmp_path, admin_token="offline", embedder=encoder, enable_background_worker=False)
+    state = app.state.backend
+    monkeypatch.setattr(state.index, "rank_events", lambda *a, **kw: pytest.fail("Fact query used retrieval"))
+    with TestClient(app, headers={"Authorization": "Bearer offline"}) as client:
+        for domain, alias in (("pool", "游泳"), ("library", "阅读")):
+            table = {"data_schema": {"type": "object", "properties": {}}, "search_aliases": [alias]}
+            client.put(f"/v1/apps/{domain}/installation", json={
+                "name": domain, "domain": domain, "tables": {"entry": table},
+            }).raise_for_status()
+            for day in (8, 4):
+                client.post("/v1/records", json={
+                    "domain": domain, "kind": "entry", "entity_id": f"{domain}-{day}",
+                    "occurred_at": f"2026-12-{day:02d}", "data": {},
+                }).raise_for_status()
+
+        def ask(query):
+            result = client.post("/v1/search", json={"query": query, "top_k": 1})
+            result.raise_for_status()
+            body = result.json()
+            assert body["mode"] == "structured" and "search_fallback" not in body
+            return body
+
+        for query, expected in (("我前一次游泳是哪天呢", "pool-8"), ("游泳最初的那回做了什么", "pool-4"),
+                                ("查下刚过去的那次阅读内容", "library-8")):
+            body = ask(query)
+            assert body["search_plan"]["intent_source"] == "offline"
+            assert [row["entity_id"] for row in body["results"]] == [expected]
+        assert ask("我一共游过几次泳")["structured"]["value"] == 2
+        for query in ("最近一次阅读花了多少钱", "上次游泳是在北京吗", "第一次和最后一次游泳间隔多少天"):
+            answer = ask(query)
+            assert answer["structured"]["reason"] == "uncertain_conditions" and not answer["results"]
 
 
 def test_search_warmup_and_timeout_keep_inference_admission_bounded(tmp_path):

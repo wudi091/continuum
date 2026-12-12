@@ -103,7 +103,7 @@ h3 { font-size: 15px; line-height: 1.6; }
 .result-state { padding: 17px 0 5px; color: var(--muted); font-size: 14px; line-height: 1.65; }
 .result-state h3 { margin-bottom: 4px; color: var(--ink); }
 .result-state .quiet-button { margin-block: 12px 0; }
-.result-state select { min-width: 0; max-width: 100%; }
+.result-state select, #starter-content select { min-width: 0; max-width: 100%; }
 .answer-group { display: flex; flex-wrap: wrap; align-items: center; padding: 15px 0; gap: 12px 20px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .answer-group h3 { flex: 1 1 110px; }
 .answer-group span { display: grid; gap: 3px; color: var(--muted); font-size: 12px; }

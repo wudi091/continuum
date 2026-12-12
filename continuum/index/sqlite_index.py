@@ -1913,6 +1913,7 @@ class SQLiteReadIndex(ReadIndex):
         tags: list[str] | None = None,
         q: str | None = None,
         required_terms: tuple[str, ...] = (),
+        summary_contains: str | None = None,
         count_total: bool = True,
         record_filter: Callable[[EventRecord], bool] | None = None,
         evidence: EvidenceState | None = None,
@@ -1964,6 +1965,12 @@ class SQLiteReadIndex(ReadIndex):
             if event_type:
                 clauses.append("event_type = ?")
                 params.append(event_type)
+            if summary_contains:
+                # Match only the excerpt visible to the caller, before ordering and pagination.
+                if max_privacy_level >= PrivacyLevel.L2_AGGREGATE:
+                    return [], 0, []
+                clauses.append("instr(lower(substr(text_summary, 1, 240)), lower(?)) > 0")
+                params.append(summary_contains)
             if source_id:
                 clauses.append("source_id = ?")
                 params.append(source_id)
