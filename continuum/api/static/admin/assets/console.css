@@ -438,6 +438,7 @@ code {
 .app-nav-item {
   display: inline-flex;
   align-items: center;
+  text-decoration: none;
   gap: 6px;
   height: 26px;
   padding: 0 9px;

@@ -399,7 +399,9 @@ def test_supersedes_revision_preserves_old_version(tmp_path: Path) -> None:
         index.close()
 
 
-def test_comfyui_style_local_gguf_discovery_and_unload(tmp_path: Path) -> None:
+@pytest.mark.parametrize("gpu", [False, True])
+def test_comfyui_style_local_gguf_discovery_and_unload(tmp_path: Path, monkeypatch, gpu) -> None:
+    monkeypatch.setattr("continuum.inference.providers.python_gpu", lambda: gpu)
     models_dir = tmp_path / "models"
     llm_dir = models_dir / "llm"
     llm_dir.mkdir(parents=True)
@@ -411,7 +413,7 @@ def test_comfyui_style_local_gguf_discovery_and_unload(tmp_path: Path) -> None:
     class _FakeLlama:
         def __init__(self, model_path: str, n_ctx: int, n_threads: int, n_gpu_layers: int, verbose: bool) -> None:
             assert model_path.endswith("qwen2.5-3b-instruct-q4_k_m.gguf")
-            assert n_gpu_layers == 0  # pure CPU
+            assert n_gpu_layers == (-1 if gpu else 0)
 
         def create_chat_completion(self, messages, temperature: float, max_tokens: int):
             return {"choices": [{"message": {"content": "拉日训练量提升 +450 kg [ev:ev_pull_1201]"}}]}

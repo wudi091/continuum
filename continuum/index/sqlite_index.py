@@ -8,6 +8,7 @@ import threading
 from collections.abc import Callable, Iterator
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Self
 
@@ -29,12 +30,50 @@ from continuum.domain.models import (
     StorageMode,
     TimePrecision,
 )
-from continuum.domain.table_schema import InstallationConflict, RegisteredTable, TableDefinition
+from continuum.domain.table_schema import EvidenceState, InstallationConflict, RegisteredTable
 from continuum.index.base import ReadIndex, SimulatedCrashError
+from continuum.index.substring import candidate_rows, install_trigrams
 from continuum.vault.store import VaultStore
 
 
 STATE_INDEX_PATH = Path("state/index.db")
+_PENDING_VECTOR = ("embedding_ready = 0 AND is_tombstone = 0 "
+                   "AND superseded_at_version IS NULL AND record_role != 'catalog'")
+
+# A record's schema version determines which table rule it uses.
+# A missing rule in a table that declares other states evaluates to false.
+_EVIDENCE_SQL = """
+    COALESCE((
+        SELECT CASE
+            WHEN NOT EXISTS (SELECT 1 FROM json_each(s.definition_json, '$.search_evidence')) THEN NULL
+            WHEN json_type(s.definition_json, ?) IS NULL THEN 0
+            ELSE NOT EXISTS (
+                SELECT 1 FROM json_each(s.definition_json, ?) wanted
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM json_each(events_idx.payload_json) actual
+                    WHERE actual.key = wanted.key AND actual.atom IS wanted.atom
+                      AND (actual.type = wanted.type OR (
+                        actual.type IN ('integer', 'real') AND wanted.type IN ('integer', 'real')
+                      ))
+                )
+            )
+        END FROM record_schemas s
+        WHERE s.domain = events_idx.domain AND s.kind = events_idx.event_type
+          AND s.schema_version = events_idx.schema_version
+    ), CASE
+        WHEN json_type(payload_json, '$.status') IS NOT NULL THEN
+            CASE lower(json_extract(payload_json, '$.status'))
+                WHEN 'scheduled' THEN 'planned' WHEN 'canceled' THEN 'cancelled'
+                ELSE lower(json_extract(payload_json, '$.status')) END = ?
+        ELSE ? = 'planned' AND COALESCE(json_type(payload_json, '$.active'), 'true') = 'true'
+            AND (lower(event_type) IN ('plan', 'schedule')
+                 OR lower(event_type) GLOB '*_plan' OR lower(event_type) GLOB '*_schedule')
+    END)
+"""
+
+
+def _search_text(entity_id: str, domain: str, kind: str, tags: list[str], summary: str, payload_json: str) -> str:
+    return f"{entity_id} {domain} {kind} {' '.join(tags)} {summary} {payload_json}".lower()
 
 
 def _to_iso_utc(dt: datetime) -> str:
@@ -49,6 +88,29 @@ def _from_iso_utc(raw: str) -> datetime:
     return datetime.fromisoformat(raw)
 
 
+def _visible_record_scope(
+    version: int, privacy_level: PrivacyLevel, domains: list[str] | None, roles: list[RecordRole] | None,
+) -> tuple[list[str], list[object]]:
+    if version <= 0 or domains == [] or roles == []:
+        return ["0"], []
+    clauses = [
+        "archive_version <= ?", "(superseded_at_version IS NULL OR superseded_at_version > ?)",
+        "is_tombstone = 0", "privacy_level >= ?",
+    ]
+    params: list[object] = [version, version, int(privacy_level)]
+    if domains is not None:
+        clauses.append("domain IN (" + ",".join("?" for _ in domains) + ")")
+        params.extend(domains)
+    if roles is not None:
+        clauses.append("record_role IN (" + ",".join("?" for _ in roles) + ")")
+        params.extend(role.value for role in roles)
+    return clauses, params
+
+
+def _registered_table(domain: str, kind: str, version: int, definition: str) -> RegisteredTable:
+    return RegisteredTable(domain=domain, kind=kind, schema_version=version, definition=json.loads(definition))
+
+
 class SQLiteReadIndex(ReadIndex):
     """Thread-safe, WAL-tuned SQLite V2 implementation of Continuum's full 8-table storage layer."""
 
@@ -56,6 +118,7 @@ class SQLiteReadIndex(ReadIndex):
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        self._validated_table = lru_cache(maxsize=512)(_registered_table)
         self._conn = sqlite3.connect(
             str(self.db_path),
             timeout=10.0,
@@ -161,7 +224,8 @@ class SQLiteReadIndex(ReadIndex):
                         tags_json             TEXT NOT NULL DEFAULT '[]',
                         payload_json          TEXT NOT NULL,
                         evidence_refs_json    TEXT NOT NULL,
-                        text_summary          TEXT NOT NULL
+                        text_summary          TEXT NOT NULL,
+                        search_text           TEXT
                     );
                     CREATE INDEX IF NOT EXISTS idx_events_ver
                         ON events_idx (archive_version, superseded_at_version, domain);
@@ -169,6 +233,8 @@ class SQLiteReadIndex(ReadIndex):
                         ON events_idx (domain, event_time_start, event_time_end);
                     CREATE INDEX IF NOT EXISTS idx_events_table
                         ON events_idx (domain, event_type, archive_version);
+                    CREATE INDEX IF NOT EXISTS idx_events_table_timeline
+                        ON events_idx (domain, event_type, event_time_start, event_id);
                     CREATE INDEX IF NOT EXISTS idx_events_entity
                         ON events_idx (entity_id, revision);
                     CREATE INDEX IF NOT EXISTS idx_events_role
@@ -311,6 +377,47 @@ class SQLiteReadIndex(ReadIndex):
                     self._conn.execute("ALTER TABLE events_idx ADD COLUMN record_role TEXT NOT NULL DEFAULT 'fact'")
                 if "tags_json" not in existing_cols:
                     self._conn.execute("ALTER TABLE events_idx ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]'")
+                if "search_text" not in existing_cols:
+                    self._conn.execute("ALTER TABLE events_idx ADD COLUMN search_text TEXT")
+                # Resume interrupted upgrades and cover records written by older clients.
+                if self._conn.execute("SELECT 1 FROM events_idx WHERE search_text IS NULL LIMIT 1").fetchone():
+                    self._conn.execute("DROP TRIGGER IF EXISTS events_fts_insert")
+                    def backfill(entity, domain, kind, tags, summary, payload):
+                        return _search_text(entity, domain, kind, json.loads(tags), summary, payload)
+
+                    self._conn.create_function("backfill_text", 6, backfill)
+                    self._conn.execute("""
+                        UPDATE events_idx SET search_text = backfill_text(
+                            COALESCE(NULLIF(entity_id, ''), event_id), domain, event_type,
+                            tags_json, text_summary, payload_json
+                        ) WHERE search_text IS NULL
+                    """)
+                self._trigrams = install_trigrams(self._conn)
+                if "embedding_ready" not in existing_cols:
+                    self._conn.execute("ALTER TABLE events_idx ADD COLUMN embedding_ready INTEGER NOT NULL DEFAULT 0")
+                    self._conn.execute("""
+                        UPDATE events_idx SET embedding_ready = 1
+                        WHERE event_id IN (SELECT event_id FROM event_embeddings)
+                    """)
+                self._conn.execute(f"""
+                    CREATE INDEX IF NOT EXISTS idx_pending_vectors ON events_idx(archive_version)
+                    WHERE {_PENDING_VECTOR}
+                """)
+                # Search, enrichment and background jobs all populate or invalidate this cache.
+                self._conn.execute("""
+                    CREATE TRIGGER IF NOT EXISTS vector_insert AFTER INSERT ON event_embeddings BEGIN
+                        UPDATE events_idx SET embedding_ready = 1 WHERE event_id = new.event_id;
+                    END
+                """)
+                self._conn.execute("""
+                    CREATE TRIGGER IF NOT EXISTS vector_delete AFTER DELETE ON event_embeddings BEGIN
+                        UPDATE events_idx SET embedding_ready = 0 WHERE event_id = old.event_id;
+                    END
+                """)
+                self._conn.execute("""
+                    CREATE INDEX IF NOT EXISTS idx_events_recent
+                    ON events_idx(event_time_start, COALESCE(NULLIF(entity_id, ''), event_id))
+                """)
                 app_cols = {
                     str(r["name"])
                     for r in self._conn.execute("PRAGMA table_info(app_clients)").fetchall()
@@ -383,13 +490,9 @@ class SQLiteReadIndex(ReadIndex):
         fail_after_events: int | None = None,
     ) -> int:
         with vault.write_lock, self._lock:
-            manifest = vault.read_manifest()
             active = self.get_active_version()
 
-            for entry in manifest.batches:
-                if entry.version_id <= active:
-                    continue
-
+            for entry in vault.batches_after(active):
                 # Clean up any partial rows from a prior crashed attempt of this version
                 with self._conn:
                     self._conn.execute(
@@ -500,6 +603,7 @@ class SQLiteReadIndex(ReadIndex):
                                 f"Simulated crash while indexing v{entry.version_id} after {processed} events"
                             )
 
+                        payload_json = json.dumps(ev.payload, ensure_ascii=False)
                         try:
                             cur.execute(
                                 """
@@ -508,8 +612,8 @@ class SQLiteReadIndex(ReadIndex):
                                     archive_version, superseded_at_version, domain, event_type,
                                     event_time_start, event_time_end, time_precision, source_id, source_kind,
                                     privacy_level, is_tombstone, supersedes_event_id, tags_json, payload_json,
-                                    evidence_refs_json, text_summary
-                                ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                    evidence_refs_json, text_summary, search_text
+                                ) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                                 """,
                                 (
                                     ev.event_id,
@@ -529,12 +633,14 @@ class SQLiteReadIndex(ReadIndex):
                                     1 if ev.is_tombstone else 0,
                                     ev.supersedes_event_id,
                                     json.dumps(ev.tags, ensure_ascii=False),
-                                    json.dumps(ev.payload, ensure_ascii=False),
+                                    payload_json,
                                     json.dumps(
                                         [ref.model_dump(mode="json") for ref in ev.evidence_refs],
                                         ensure_ascii=False,
                                     ),
                                     ev.text_summary,
+                                    _search_text(ev.entity_id or ev.event_id, ev.domain, ev.event_type,
+                                                 ev.tags, ev.text_summary, payload_json),
                                 ),
                             )
                         except sqlite3.IntegrityError as exc:
@@ -549,6 +655,7 @@ class SQLiteReadIndex(ReadIndex):
                             ((ev.event_id, ref.blob_id.strip()) for ref in ev.evidence_refs),
                         )
                         if ev.supersedes_event_id:
+                            cur.execute("DELETE FROM event_embeddings WHERE event_id = ?", (ev.supersedes_event_id,))
                             cur.execute(
                                 """
                                 UPDATE events_idx
@@ -878,6 +985,17 @@ class SQLiteReadIndex(ReadIndex):
                     (next_status, error_msg[:1000], now_iso, job_id),
                 )
             return next_status
+
+    def job_status(self, job_id: int) -> str | None:
+        with self._lock:
+            row = self._conn.execute("SELECT status FROM async_jobs WHERE job_id = ?", (job_id,)).fetchone()
+            return row[0] if row else None
+
+    def pending_job_count(self) -> int:
+        with self._lock:
+            return self._conn.execute(
+                "SELECT COUNT(*) FROM async_jobs WHERE status IN ('pending', 'running')"
+            ).fetchone()[0]
 
     def list_jobs(self, *, status: str | None = None) -> list[AsyncJobRecord]:
         with self._lock:
@@ -1254,11 +1372,14 @@ class SQLiteReadIndex(ReadIndex):
         *,
         kind: str | None = None,
         schema_version: int | None = None,
+        searchable_only: bool = False,
     ) -> list[RegisteredTable]:
         if domains == []:
             return []
         where: list[str] = []
         params: list[object] = []
+        if searchable_only:
+            where.append("json_extract(r.definition_json, '$.search_fields') <> '{}'")
         if domains is not None:
             where.append("r.domain IN (" + ",".join("?" for _ in domains) + ")")
             params.extend(domains)
@@ -1278,15 +1399,11 @@ class SQLiteReadIndex(ReadIndex):
                 f"SELECT r.* FROM record_schemas r WHERE {' AND '.join(where)} ORDER BY r.domain, r.kind",
                 params,
             ).fetchall()
-        return [
-            RegisteredTable(
-                domain=row["domain"],
-                kind=row["kind"],
-                schema_version=row["schema_version"],
-                definition=TableDefinition.model_validate_json(row["definition_json"]),
-            )
-            for row in rows
-        ]
+        # SQL still selects the granted versions on every call. A restore may replace
+        # a schema at the same version, so the full contract is part of the cache key.
+        return [self._validated_table(
+            row["domain"], row["kind"], row["schema_version"], row["definition_json"]
+        ).model_copy(deep=True) for row in rows]
 
     def list_domains(self, allowed_domains: list[str] | None = None) -> list[str]:
         """List all known data spaces across live records, registered schemas, and writable MCP clients."""
@@ -1317,6 +1434,18 @@ class SQLiteReadIndex(ReadIndex):
             allowed_set = set(allowed_domains)
             found = {d for d in found if d in allowed_set}
         return sorted(found)
+
+    def list_visible_record_domains(
+        self, *, archive_version: int, max_privacy_level: PrivacyLevel,
+        domains: list[str] | None, roles: list[RecordRole],
+    ) -> list[str]:
+        """Find the domains this caller can actually search at the requested snapshot."""
+        clauses, params = _visible_record_scope(archive_version, max_privacy_level, domains, roles)
+        where_sql = " AND ".join(clauses)
+        with self._lock:
+            rows = self._conn.execute(f"SELECT DISTINCT domain FROM events_idx WHERE {where_sql} ORDER BY domain",
+                                      params).fetchall()
+        return [str(row["domain"]) for row in rows]
 
     def upsert_admin_client(self, *, app_id: str, name: str, token_hash: str) -> AppClientRecord:
         """Idempotently ensure the bootstrap admin client exists with the given token hash."""
@@ -1740,11 +1869,42 @@ class SQLiteReadIndex(ReadIndex):
             rows = self._conn.execute(sql, params).fetchall()
             return [str(r["entity_id"]) for r in rows]
 
+    def iter_metric_records(
+        self, domain: str, kind: str, version: int, privacy: PrivacyLevel,
+        start: datetime | None, end: datetime | None,
+        before: tuple[datetime, str] | None = None,
+        *, include_catalog: bool = False, batch_size: int = 512,
+    ) -> Iterator[EventRecord]:
+        roles = None if include_catalog else [RecordRole.FACT, RecordRole.ENTITY]
+        clauses, params = _visible_record_scope(version, privacy, [domain], roles)
+        clauses.append("event_type = ?")
+        params.append(kind)
+        if start:
+            clauses.append("event_time_end >= ?")
+            params.append(_to_iso_utc(start))
+        if end:
+            clauses.append("event_time_start <= ?")
+            params.append(_to_iso_utc(end))
+        # Page by immutable event key, releasing the connection between batches.
+        cursor = (_to_iso_utc(before[0]), before[1]) if before else ()
+        while True:
+            boundary = "AND (event_time_start, event_id) < (?, ?)" if cursor else ""
+            with self._lock:
+                rows = self._conn.execute(
+                    f"SELECT * FROM events_idx WHERE {' AND '.join(clauses)} {boundary} "
+                    "ORDER BY event_time_start DESC, event_id DESC LIMIT ?", (*params, *cursor, batch_size),
+                ).fetchall()
+            yield from (self._row_to_event(row) for row in rows)
+            if len(rows) < batch_size:
+                return
+            cursor = rows[-1]["event_time_start"], rows[-1]["event_id"]
+
     def query_records(
         self,
         *,
         start: datetime | None = None,
         end: datetime | None = None,
+        time_windows: tuple[tuple[datetime | None, datetime | None], ...] | None = None,
         domains: list[str] | None = None,
         roles: list[RecordRole] | None = None,
         event_type: str | None = None,
@@ -1752,6 +1912,10 @@ class SQLiteReadIndex(ReadIndex):
         where: dict[str, Any] | None = None,
         tags: list[str] | None = None,
         q: str | None = None,
+        required_terms: tuple[str, ...] = (),
+        count_total: bool = True,
+        record_filter: Callable[[EventRecord], bool] | None = None,
+        evidence: EvidenceState | None = None,
         since_version: int | None = None,
         archive_version: int | None = None,
         max_privacy_level: PrivacyLevel = PrivacyLevel.L0_LOCAL_ONLY,
@@ -1769,28 +1933,34 @@ class SQLiteReadIndex(ReadIndex):
             if roles is not None and len(roles) == 0:
                 return [], 0, []
 
-            clauses = [
-                "archive_version <= ?",
-                "(superseded_at_version IS NULL OR superseded_at_version > ?)",
-                "is_tombstone = 0",
-                "privacy_level >= ?",
-            ]
-            params: list[object] = [target_ver, target_ver, int(max_privacy_level)]
+            clauses, params = _visible_record_scope(target_ver, max_privacy_level, domains, roles)
 
+            if evidence is not None:
+                rule_path = f"$.search_evidence.{evidence}"
+                clauses.append(_EVIDENCE_SQL)
+                params.extend((rule_path, rule_path, evidence, evidence))
             if start is not None:
                 clauses.append("event_time_end >= ?")
                 params.append(_to_iso_utc(start))
             if end is not None:
                 clauses.append("event_time_start <= ?")
                 params.append(_to_iso_utc(end))
-            if domains is not None:
-                ph = ",".join("?" for _ in domains)
-                clauses.append(f"domain IN ({ph})")
-                params.extend(domains)
-            if roles is not None:
-                ph = ",".join("?" for _ in roles)
-                clauses.append(f"record_role IN ({ph})")
-                params.extend(r.value for r in roles)
+            if time_windows is not None:
+                alternatives = []
+                for lower, upper in time_windows:
+                    if lower is not None and upper is not None and lower > upper:
+                        continue
+                    conditions = []
+                    if lower is not None:
+                        conditions.append("event_time_end >= ?")
+                        params.append(_to_iso_utc(lower))
+                    if upper is not None:
+                        conditions.append("event_time_start <= ?")
+                        params.append(_to_iso_utc(upper))
+                    alternatives.append("(" + (" AND ".join(conditions) or "1") + ")")
+                if not alternatives:
+                    return [], 0, []
+                clauses.append("(" + " OR ".join(alternatives) + ")")
             if event_type:
                 clauses.append("event_type = ?")
                 params.append(event_type)
@@ -1814,6 +1984,18 @@ class SQLiteReadIndex(ReadIndex):
             )
             desc = sort.startswith("-")
             sort_field = sort[1:] if desc else sort
+            terms = tuple(dict.fromkeys(t.strip().lower() for t in (q, *required_terms) if t and t.strip()))
+            candidates = None
+            if terms and self._trigrams:
+                candidates = candidate_rows(self._conn, max(terms, key=len))
+                if candidates is not None:
+                    if not candidates:
+                        return [], 0, deleted_ids
+                    clauses.append("rowid IN (" + ",".join("?" for _ in candidates) + ")")
+                    params.extend(candidates)
+            for term in terms:
+                clauses.append("instr(search_text, ?) > 0")
+                params.append(term)
             where_sql = " AND ".join(clauses)
             entity_expr = "COALESCE(NULLIF(entity_id, ''), event_id)"
             order_columns = {
@@ -1824,14 +2006,20 @@ class SQLiteReadIndex(ReadIndex):
                 "entity_id": entity_expr,
             }
             order_column = order_columns.get(sort_field)
-            if order_column and not (q or where or tags) and limit >= 0 and offset >= 0:
+            if order_column and not (where or tags or record_filter) and offset >= 0:
                 direction = "DESC" if desc else "ASC"
-                total = self._conn.execute(f"SELECT COUNT(*) FROM events_idx WHERE {where_sql}", params).fetchone()[0]
+                # Top-k on a common term can stop as soon as the ordered scan fills a page.
+                recent = (terms and candidates is None and not count_total and order_column == "event_time_start"
+                          and domains is None and not event_type and limit > 0)
+                index_hint = "INDEXED BY idx_events_recent" if recent else ""
                 rows = self._conn.execute(
-                    f"SELECT * FROM events_idx WHERE {where_sql} "
+                    f"SELECT * FROM events_idx {index_hint} WHERE {where_sql} "
                     f"ORDER BY {order_column} {direction}, {entity_expr} {direction} LIMIT ? OFFSET ?",
                     [*params, limit, offset],
                 ).fetchall()
+                total = len(rows) if not count_total or (limit < 0 and offset == 0) else self._conn.execute(
+                    f"SELECT COUNT(*) FROM events_idx WHERE {where_sql}", params
+                ).fetchone()[0]
                 return [self._row_to_event(row) for row in rows], total, deleted_ids
 
             rows = self._conn.execute(
@@ -1841,20 +2029,13 @@ class SQLiteReadIndex(ReadIndex):
             records = [self._row_to_event(r) for r in rows]
 
             req_tags = {t.strip() for t in (tags or []) if t.strip()}
-            q_lower = q.strip().lower() if q and q.strip() else None
 
             filtered: list[EventRecord] = []
             for rec in records:
+                if record_filter is not None and not record_filter(rec):
+                    continue
                 if req_tags and not req_tags.issubset(set(rec.tags)):
                     continue
-                if q_lower:
-                    hay = (
-                        f"{rec.entity_id} {rec.domain} {rec.event_type} "
-                        f"{' '.join(rec.tags)} {rec.text_summary} "
-                        f"{json.dumps(rec.payload, ensure_ascii=False)}"
-                    ).lower()
-                    if q_lower not in hay:
-                        continue
                 if where and not self._matches_where(rec.payload, where):
                     continue
                 filtered.append(rec)
@@ -1892,7 +2073,7 @@ class SQLiteReadIndex(ReadIndex):
             missing.sort(key=lambda r: r.entity_id or r.event_id)
             ordered = present + missing
 
-            return ordered[offset : offset + limit], len(ordered), deleted_ids
+            return ordered[offset : offset + limit if limit >= 0 else None], len(ordered), deleted_ids
 
     def query_events(
         self,
@@ -2051,24 +2232,10 @@ class SQLiteReadIndex(ReadIndex):
     def get_embedding_stats(self) -> dict[str, int]:
         """Return live embedding coverage and embed async-queue counts."""
         with self._lock:
-            total_indexable = int(
-                self._conn.execute(
-                    """
-                    SELECT COUNT(*) FROM events_idx
-                    WHERE is_tombstone = 0 AND superseded_at_version IS NULL AND record_role != 'catalog'
-                    """
-                ).fetchone()[0]
-            )
-            indexed_count = int(
-                self._conn.execute(
-                    """
-                    SELECT COUNT(*)
-                    FROM events_idx e
-                    INNER JOIN event_embeddings emb ON e.event_id = emb.event_id
-                    WHERE e.is_tombstone = 0 AND e.superseded_at_version IS NULL AND e.record_role != 'catalog'
-                    """
-                ).fetchone()[0]
-            )
+            total_indexable, indexed_count = self._conn.execute("""
+                SELECT COUNT(*), COALESCE(SUM(embedding_ready), 0) FROM events_idx
+                WHERE is_tombstone = 0 AND superseded_at_version IS NULL AND record_role != 'catalog'
+            """).fetchone()
             pending_jobs = int(
                 self._conn.execute(
                     "SELECT COUNT(*) FROM async_jobs WHERE job_type = 'embed' AND status IN ('pending', 'running')"
@@ -2087,7 +2254,7 @@ class SQLiteReadIndex(ReadIndex):
             return {
                 "total_indexable": total_indexable,
                 "indexed_count": indexed_count,
-                "missing_count": max(0, total_indexable - indexed_count),
+                "missing_count": total_indexable - indexed_count,
                 "pending_jobs": pending_jobs,
                 "failed_jobs": failed_jobs,
                 "done_jobs": done_jobs,
@@ -2109,38 +2276,42 @@ class SQLiteReadIndex(ReadIndex):
         payload_part = "" if payload_json.strip() in ("", "{}") else f" {payload_json}"
         return f"{date_part} [{domain}/{event_type}] {text_summary}{tag_part}{payload_part}"
 
-    def index_embeddings(self, embedder: Any, *, batch_size: int = 32) -> int:
+    def has_embedding_work(self) -> bool:
+        with self._lock:
+            return self._conn.execute(f"""
+                SELECT 1 FROM async_jobs WHERE job_type = 'embed' AND status IN ('pending', 'running')
+                UNION ALL SELECT 1 FROM events_idx WHERE {_PENDING_VECTOR}
+                LIMIT 1
+            """).fetchone() is not None
+
+    def index_embeddings(self, embedder: Any, *, batch_size: int = 32, event_id: str | None = None) -> int:
         import numpy as np
 
         total_indexed = 0
         chunk_limit = max(1, int(batch_size))
+        scope = "AND e.event_id = ?" if event_id is not None else ""
+        params = (event_id,) if event_id is not None else ()
 
         while True:
             with self._lock:
                 rows = self._conn.execute(
-                    """
+                    f"""
                     SELECT e.event_id, e.domain, e.event_type, e.event_time_start,
                            e.text_summary, e.tags_json, e.payload_json,
                            COALESCE(enr.semantic_tags, '') AS semantic_tags
                     FROM events_idx e
-                    LEFT JOIN event_embeddings emb ON e.event_id = emb.event_id
                     LEFT JOIN event_enrichments enr ON e.event_id = enr.event_id
-                    WHERE emb.event_id IS NULL
-                      AND e.is_tombstone = 0
-                      AND e.superseded_at_version IS NULL
-                      AND e.record_role != 'catalog'
-                    ORDER BY e.event_time_start DESC
+                    WHERE {_PENDING_VECTOR} {scope} AND e.archive_version <= ?
+                    ORDER BY e.archive_version
                     LIMIT ?
                     """,
-                    (chunk_limit,),
+                    (*params, self.get_active_version(), chunk_limit),
                 ).fetchall()
             if not rows:
                 break
 
             docs: list[str] = []
-            ids: list[str] = []
             for r in rows:
-                ids.append(str(r["event_id"]))
                 try:
                     raw_tags = json.loads(r["tags_json"] or "[]")
                     tags_list = [str(t) for t in raw_tags if str(t).strip()]
@@ -2161,27 +2332,19 @@ class SQLiteReadIndex(ReadIndex):
             # Execute CPU/ONNX encoding OUTSIDE self._lock so concurrent HTTP reads/writes never stall!
             vecs: np.ndarray = embedder.encode_documents(docs)
             with self._lock, self._conn:
-                for eid, vec in zip(ids, vecs):
+                for row, vec in zip(rows, vecs, strict=True):
                     arr = np.asarray(vec, dtype=np.float32)
-                    self._conn.execute(
-                        "INSERT OR REPLACE INTO event_embeddings (event_id, dim, vec) VALUES (?, ?, ?)",
-                        (eid, int(arr.shape[0]), arr.tobytes()),
+                    inserted = self._conn.execute(
+                        f"""INSERT OR IGNORE INTO event_embeddings (event_id, dim, vec)
+                            SELECT e.event_id, ?, ? FROM events_idx e
+                            LEFT JOIN event_enrichments r USING (event_id)
+                            WHERE e.event_id = ? AND {_PENDING_VECTOR} AND COALESCE(r.semantic_tags, '') = ?""",
+                        (int(arr.shape[0]), arr.tobytes(), row["event_id"], row["semantic_tags"]),
                     )
-            total_indexed += len(ids)
+                    total_indexed += inserted.rowcount
             if len(rows) < chunk_limit:
                 break
 
-        # Prune stale vectors for superseded/tombstoned revisions
-        with self._lock, self._conn:
-            self._conn.execute(
-                """
-                DELETE FROM event_embeddings
-                WHERE event_id IN (
-                    SELECT event_id FROM events_idx
-                    WHERE is_tombstone = 1 OR superseded_at_version IS NOT NULL
-                )
-                """
-            )
         return total_indexed
 
     def hybrid_search(
@@ -2200,8 +2363,6 @@ class SQLiteReadIndex(ReadIndex):
         min_cosine: float = 0.30,
         min_rerank_prob: float = 0.008,
     ) -> list[tuple[EventRecord, float, float]]:
-        import numpy as np
-
         if domains is not None and len(domains) == 0:
             return []
         candidates = self.query_events(
@@ -2212,23 +2373,60 @@ class SQLiteReadIndex(ReadIndex):
             archive_version=archive_version,
             max_privacy_level=max_privacy_level,
         )
+        return self.rank_events(query, candidates, embedder=embedder, reranker=reranker, top_k=top_k,
+                                min_cosine=min_cosine, min_rerank_prob=min_rerank_prob)
+
+    def rank_events(
+        self, query: str, candidates: list[EventRecord], *, embedder: Any, reranker: Any | None = None,
+        top_k: int = 4, min_cosine: float = 0.30, min_rerank_prob: float = 0.008,
+    ) -> list[tuple[EventRecord, float, float]]:
+        """Rank an already scoped set of visible event revisions."""
+        import numpy as np
+
         if not candidates:
             return []
 
-        # Catch up any not-yet-indexed active records without holding SQLite lock during inference
-        self.index_embeddings(embedder)
-        enr_map = self.get_enrichment_map()
-
-        cids = [e.event_id for e in candidates]
-        ph = ",".join("?" for _ in cids)
+        # A cold search embeds only its selected revisions. Historical vectors can
+        # be used in memory; cache a vector only while its revision and tags are current.
+        ids = [e.event_id for e in candidates]
+        enr_map: dict[str, str] = {}
+        vec_map: dict[str, np.ndarray] = {}
         with self._lock:
-            emb_rows = self._conn.execute(
-                f"SELECT event_id, vec FROM event_embeddings WHERE event_id IN ({ph})",
-                cids,
-            ).fetchall()
-        vec_map = {
-            str(r["event_id"]): np.frombuffer(r["vec"], dtype=np.float32) for r in emb_rows
-        }
+            for offset in range(0, len(ids), 500):
+                batch = ids[offset:offset + 500]
+                ph = ",".join("?" for _ in batch)
+                for row in self._conn.execute(
+                    f"SELECT e.event_id, v.vec, r.semantic_tags FROM events_idx e "
+                    f"LEFT JOIN event_embeddings v USING (event_id) LEFT JOIN event_enrichments r USING (event_id) "
+                    f"WHERE e.event_id IN ({ph})", batch,
+                ):
+                    if row["vec"] is not None:
+                        vec_map[row["event_id"]] = np.frombuffer(row["vec"], dtype=np.float32)
+                    if row["semantic_tags"]:
+                        enr_map[row["event_id"]] = row["semantic_tags"]
+
+        def document(ev: EventRecord) -> str:
+            return self._format_embedding_doc(
+                date_part=ev.event_time_start.strftime("%Y-%m-%d"), domain=ev.domain, event_type=ev.event_type,
+                text_summary=ev.text_summary, tags_list=ev.tags, semantic_tags=enr_map.get(ev.event_id, ""),
+                payload_json=json.dumps(ev.payload, ensure_ascii=False),
+            )
+
+        missing = [ev for ev in candidates if ev.event_id not in vec_map]
+        if missing:
+            vectors = embedder.encode_documents([document(ev) for ev in missing])
+            cache_rows = []
+            for ev, vector in zip(missing, vectors, strict=True):
+                vec = np.asarray(vector, dtype=np.float32)
+                vec_map[ev.event_id] = vec
+                cache_rows.append((len(vec), vec.tobytes(), ev.event_id, enr_map.get(ev.event_id, "")))
+            with self._lock, self._conn:
+                self._conn.executemany(
+                    """INSERT OR IGNORE INTO event_embeddings (event_id, dim, vec)
+                       SELECT e.event_id, ?, ? FROM events_idx e LEFT JOIN event_enrichments r USING (event_id)
+                       WHERE e.event_id = ? AND e.is_tombstone = 0 AND e.superseded_at_version IS NULL
+                         AND e.record_role != 'catalog' AND COALESCE(r.semantic_tags, '') = ?""", cache_rows,
+                )
 
         q_vec = np.asarray(embedder.encode_query(query), dtype=np.float32)
         q_clean = query.strip().lower()
@@ -2269,21 +2467,11 @@ class SQLiteReadIndex(ReadIndex):
         if reranker is None:
             return recall_pool[:top_k]
 
-        shortlist = [ev for ev, _, _ in recall_pool[:10]]
+        shortlist = [ev for ev, _, _ in recall_pool[:max(10, top_k)]]
         if not shortlist:
             return []
 
-        docs_for_rerank: list[str] = []
-        for ev in shortlist:
-            tags = enr_map.get(ev.event_id, "")
-            rec_tags = " ".join(ev.tags)
-            tag_str = " ".join(t for t in (rec_tags, tags) if t).strip()
-            tag_part = f" [{tag_str}]" if tag_str else ""
-            docs_for_rerank.append(
-                f"{ev.event_time_start.strftime('%Y-%m-%d')} [{ev.domain}/{ev.event_type}] {ev.text_summary}{tag_part}"
-            )
-
-        probs = reranker.score(query, docs_for_rerank)
+        probs = reranker.score(query, [document(ev) for ev in shortlist])
         paired = sorted(
             [(ev, prob, cos_scores[ev.event_id]) for ev, prob in zip(shortlist, probs)],
             key=lambda x: x[1],

@@ -1,0 +1,10 @@
+models/
+**/models/
+**/*.[gG][gG][uU][fF]
+**/*.[oO][nN][nN][xX]
+**/*.onnx_data
+**/*.safetensors
+**/*.bin
+**/*.pt
+**/*.pth
+**/__pycache__/

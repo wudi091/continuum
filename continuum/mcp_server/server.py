@@ -28,6 +28,7 @@ from continuum.config import default_data_dir, default_models_dir
 from continuum.domain.models import PrivacyLevel
 from continuum.index.sqlite_index import SQLiteReadIndex
 from continuum.mcp_server.gateway import ContinuumMCPGateway
+from continuum.retrieval.intent_reader import SearchIntentReader
 from continuum.vault.store import VaultStore
 
 
@@ -178,7 +179,8 @@ def build_gateway(data_root: Path) -> ContinuumMCPGateway:
 
         reranker = LocalONNXReranker(rr_dir)
 
-    return ContinuumMCPGateway(vault=vault, index=index, embedder=embedder, reranker=reranker)
+    return ContinuumMCPGateway(vault=vault, index=index, embedder=embedder, reranker=reranker,
+                               intent_reader=SearchIntentReader.discover(models_root))
 
 
 def run_stdio_mcp_server(data_root: Path, caller: str = "cloud_agent") -> None:
@@ -202,6 +204,8 @@ def run_stdio_mcp_server(data_root: Path, caller: str = "cloud_agent") -> None:
         end: str | None = None,
         limit: int = 10,
         archive_version: int | None = None,
+        timezone: str = "UTC",
+        evidence: str | None = None,
     ) -> str:
         """Search personal memory across permitted domains under privacy enforcement."""
         return json.dumps(
@@ -212,6 +216,8 @@ def run_stdio_mcp_server(data_root: Path, caller: str = "cloud_agent") -> None:
                 kind=kind,
                 start=start,
                 end=end,
+                timezone_name=timezone,
+                evidence=evidence,
                 limit=limit,
                 archive_version=archive_version,
             ),

@@ -8,13 +8,14 @@ from typing import Sequence
 import numpy as np
 
 from continuum.config import default_cpu_threads
+from continuum.inference.devices import onnx_session
 
 
 BGE_ZH_QUERY_PREFIX = "为这个句子生成表示以用于检索相关文章："
 
 
 class LocalONNXEmbedder:
-    """Pure-CPU quantized ONNX embedder (BAAI/bge-small-zh-v1.5, 512-dim, ~24 MB on disk)."""
+    """Quantized ONNX embedder (BAAI/bge-small-zh-v1.5, 512-dim)."""
 
     def __init__(self, model_dir: Path | str, *, max_length: int = 256, num_threads: int | None = None) -> None:
         self.model_dir = Path(model_dir)
@@ -25,21 +26,14 @@ class LocalONNXEmbedder:
                 f"Expected model.onnx and tokenizer.json inside {self.model_dir}"
             )
 
-        import onnxruntime as ort
         from tokenizers import Tokenizer
 
         self.tokenizer = Tokenizer.from_file(str(tok_file))
         self.tokenizer.enable_truncation(max_length=max_length)
         self.tokenizer.enable_padding(pad_id=0, pad_token="[PAD]")
 
-        opts = ort.SessionOptions()
-        opts.intra_op_num_threads = num_threads if num_threads is not None else default_cpu_threads(cap=4)
-        opts.inter_op_num_threads = 1
-        self.session = ort.InferenceSession(
-            str(model_file),
-            sess_options=opts,
-            providers=["CPUExecutionProvider"],
-        )
+        self.session = onnx_session(model_file, num_threads or default_cpu_threads(cap=4))
+        self.provider = self.session.get_providers()[0]
         self._input_names = {inp.name for inp in self.session.get_inputs()}
         self._lock = threading.Lock()
 

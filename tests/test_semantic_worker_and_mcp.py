@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from continuum.api.backend import create_backend_app
 from continuum.config import default_models_dir
+from continuum.worker.runner import AsyncJobWorker
 
 
 def _bootstrap_admin(client: TestClient) -> dict[str, str]:
@@ -68,6 +69,27 @@ class _TopicMockEmbedder:
 
     def encode_query(self, query: str) -> np.ndarray:
         return self._vec(query)
+
+
+def test_embedding_jobs_only_encode_the_claimed_revision(tmp_path, monkeypatch):
+    app = create_backend_app(tmp_path, admin_token="test", enable_background_worker=False)
+    state = app.state.backend
+    embedder = _TopicMockEmbedder()
+    worker = AsyncJobWorker(vault=state.vault, index=state.index, cache_dir=tmp_path, embedder=embedder)
+    with TestClient(app, headers={"Authorization": "Bearer test"}) as client:
+        for domain in ("first", "second"):
+            client.post("/v1/records", json={"domain": domain, "kind": "note", "summary": "coffee"}).raise_for_status()
+        monkeypatch.setattr(state.index, "list_jobs", lambda: pytest.fail("drain scanned the entire queue"))
+        assert worker.drain(max_jobs=1).succeeded == 1
+        assert worker.last_indexed_count == 1
+        assert state.index.get_embedding_stats()["missing_count"] == 1
+        assert state.index.has_embedding_work()
+        assert worker.drain(max_jobs=1).succeeded == 1
+        assert not state.index.has_embedding_work()
+        assert state.index.clear_embeddings() == 2
+        assert state.index.has_embedding_work()
+        assert state.index.index_embeddings(embedder, batch_size=1) == 2
+        assert not state.index.has_embedding_work()
 
 
 def test_background_embedding_worker_drains_mcp_add_and_reindex(tmp_path: Path) -> None:

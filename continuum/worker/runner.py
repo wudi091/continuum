@@ -80,7 +80,7 @@ class AsyncJobWorker:
     def _handle_embed(self, job: AsyncJobRecord) -> None:
         if self.embedder is None:
             raise RuntimeError("No embedder configured on worker")
-        self.last_indexed_count += self.index.index_embeddings(self.embedder)
+        self.last_indexed_count += self.index.index_embeddings(self.embedder, event_id=job.target_event_id)
 
     def _handle_enrich(self, job: AsyncJobRecord) -> None:
         if self.provider is None:
@@ -127,14 +127,12 @@ class AsyncJobWorker:
             if not claimed or job is None:
                 break
             stats.processed += 1
-            refreshed = next(
-                (j for j in self.index.list_jobs() if j.job_id == job.job_id), None
-            )
-            if refreshed is None:
+            status = self.index.job_status(job.job_id)
+            if status is None:
                 continue
-            if refreshed.status == "done":
+            if status == "done":
                 stats.succeeded += 1
-            elif refreshed.status == "dead":
+            elif status == "dead":
                 stats.failed += 1
                 stats.dead_lettered += 1
             else:

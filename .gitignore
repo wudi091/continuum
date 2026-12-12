@@ -8,6 +8,10 @@ build/
 
 # Local model weights (too large for git)
 models/
+*.[gG][gG][uU][fF]
+*.[oO][nN][nN][xX]
+*.onnx_data
+*.safetensors
 
 # Local runtime & scratch workspaces
 .accuracy_eval_run/

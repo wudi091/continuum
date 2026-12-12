@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 
 from continuum.domain.models import AppClientRecord, EventRecord, PrivacyLevel
 from continuum.domain.table_schema import (
@@ -31,7 +31,9 @@ class RecordWriter:
 
     @contextmanager
     def transaction(self) -> Iterator[None]:
-        with self.vault.write_lock:
+        # Queue local requests without making every thread poll the cross-process file lock.
+        queue = nullcontext() if self.vault.write_lock.lock_counter else self.vault.writer_queue
+        with queue, self.vault.write_lock:
             # Recover the entire committed prefix before reading revisions or request IDs.
             if self.vault.write_lock.lock_counter == 1:
                 self.index.sync_from_vault(self.vault)

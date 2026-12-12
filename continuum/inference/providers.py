@@ -2,13 +2,23 @@ from __future__ import annotations
 
 import gc
 import json
+import re
+import secrets
+import socket
+import subprocess
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Any
+from threading import Thread
+from time import monotonic, sleep
+from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from continuum.config import default_cpu_threads
 from continuum.domain.models import EventRecord, ReviewClaim
-from continuum.engine.model_manager import ModelManager, ModelSpec
+from continuum.inference.devices import Device, python_gpu, server_devices
+if TYPE_CHECKING:
+    from continuum.engine.model_manager import ModelManager
 
 
 class InferenceProvider(ABC):
@@ -58,8 +68,112 @@ class RuleOnlyProvider(InferenceProvider):
         return "\n".join(parts)
 
 
+class _NoInferenceRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class LlamaServerJSONProvider:
+    """Use a configured llama.cpp server through the same structured-model interface as GGUF."""
+
+    def __init__(self, endpoint: str, *, model: str = "", api_key: str = "") -> None:
+        url = urlsplit(endpoint)
+        if url.scheme not in ("http", "https") or not url.hostname or url.username is not None or url.fragment:
+            raise ValueError("CONTINUUM_SEARCH_ENDPOINT must be an HTTP(S) chat completions URL")
+        self._endpoint = endpoint
+        self._model = model
+        self._headers = {"Content-Type": "application/json"}
+        if api_key:
+            self._headers["Authorization"] = f"Bearer {api_key}"
+        self._opener = build_opener(ProxyHandler({}), _NoInferenceRedirect())
+
+    def complete_json(self, messages: list[dict[str, str]], schema: dict[str, Any], *, max_tokens: int) -> str:
+        payload = {"messages": messages, "response_format": {"type": "json_object", "schema": schema},
+                   "temperature": 0.0, "max_tokens": max_tokens, "stream": False, "cache_prompt": True}
+        if self._model:
+            payload["model"] = self._model
+        request = Request(self._endpoint, data=json.dumps(payload, ensure_ascii=False).encode(), headers=self._headers)
+        with self._opener.open(request, timeout=120) as response:
+            data = json.load(response)
+        try:
+            content = data["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError) as exc:
+            raise RuntimeError("The inference server did not return a structured completion") from exc
+        if not isinstance(content, str):
+            raise RuntimeError("The inference server returned invalid content")
+        return content
+
+    def close(self) -> None:
+        self._opener.close()
+
+
+class ManagedLlamaServer(LlamaServerJSONProvider):
+    """Own a loopback-only llama.cpp process for one installed model."""
+
+    def __init__(self, executable: Path, model_path: Path, *, device: Device = "cpu") -> None:
+        self.device = "gpu" if device != "cpu" and server_devices(executable) else "cpu"
+        if device == "gpu" and self.device != "gpu":
+            raise RuntimeError("llama-server 没有可用的 GPU。")
+        self.offloaded_layers = None
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+        root = f"http://127.0.0.1:{port}"
+        key = secrets.token_urlsafe(24)
+        super().__init__(root + "/v1/chat/completions", api_key=key)
+        self._process = subprocess.Popen(
+            [str(executable), "--model", str(model_path), "--host", "127.0.0.1", "--port", str(port),
+             "--api-key", key, "--offline", "--no-webui", "--reasoning", "off", "--parallel", "1",
+             "--ctx-size", "4096", "--batch-size", "256", "--threads", str(default_cpu_threads()),
+             "--verbosity", "4", "--gpu-layers", "999" if self.device == "gpu" else "0"],
+            cwd=executable.parent,
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        # Drain logs continuously so that a full pipe cannot stall inference. Retain only the layer count.
+        self._logs = Thread(target=self._read_layers, name="llama-device", daemon=True)
+        self._logs.start()
+        try:
+            health = Request(root + "/health", headers={"Authorization": f"Bearer {key}"})
+            deadline = monotonic() + 180
+            while monotonic() < deadline:
+                code = self._process.poll()
+                if code is not None:
+                    raise RuntimeError(f"llama-server 启动失败（退出码 {code}）。")
+                try:
+                    with self._opener.open(health, timeout=1) as response:
+                        if json.load(response).get("status") == "ok":
+                            if self.device == "gpu" and self.offloaded_layers == 0:
+                                raise RuntimeError("模型未能将计算层加载至 GPU。")
+                            return
+                except (OSError, ValueError, AttributeError):
+                    pass
+                sleep(0.2)
+            raise RuntimeError("模型加载超时。")
+        except BaseException:
+            self.close()
+            raise
+
+    def _read_layers(self) -> None:
+        with self._process.stdout as stream:
+            for line in stream:
+                if match := re.search(rb"offloaded (\d+)(?:/\d+)? layers", line):
+                    self.offloaded_layers = int(match[1])
+
+    def close(self) -> None:
+        super().close()
+        if self._process.poll() is None:
+            self._process.terminate()
+            try:
+                self._process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                self._process.kill()
+                self._process.wait()
+        self._logs.join(timeout=1)
+
+
 class LlamaCppGGUFProvider(InferenceProvider):
-    """ComfyUI-style in-process GGUF loader via llama-cpp-python (pure CPU, no Ollama daemon)."""
+    """In-process GGUF loader with optional llama.cpp GPU offload."""
 
     def __init__(
         self,
@@ -67,13 +181,18 @@ class LlamaCppGGUFProvider(InferenceProvider):
         *,
         n_ctx: int = 2048,
         n_threads: int | None = None,
+        n_batch: int | None = None,
         llama_cls: Any | None = None,
+        device: Device = "auto",
     ) -> None:
         self.model_path = Path(model_path)
         self.model_id = f"gguf:{self.model_path.stem}"
         self.n_ctx = n_ctx
         self.n_threads = n_threads if n_threads is not None else default_cpu_threads()
         self._llama: Any = None
+        self.device = "gpu" if device != "cpu" and python_gpu() else "cpu"
+        if device == "gpu" and self.device != "gpu":
+            raise RuntimeError("当前 llama-cpp-python 不支持 GPU 卸载。")
 
         if llama_cls is None:
             try:
@@ -88,13 +207,29 @@ class LlamaCppGGUFProvider(InferenceProvider):
         if not self.model_path.exists():
             raise FileNotFoundError(f"GGUF model file not found: {self.model_path}")
 
-        self._llama = llama_cls(
-            model_path=str(self.model_path),
-            n_ctx=self.n_ctx,
-            n_threads=self.n_threads,
-            n_gpu_layers=0,  # pure CPU mode
-            verbose=False,
+        options = dict(model_path=str(self.model_path), n_ctx=self.n_ctx, n_threads=self.n_threads, verbose=False)
+        if n_batch is not None:
+            options["n_batch"] = n_batch
+        try:
+            self._llama = llama_cls(n_gpu_layers=-1 if self.device == "gpu" else 0, **options)
+        except (OSError, RuntimeError, ValueError, MemoryError):
+            if device != "auto" or self.device != "gpu":
+                raise
+            self.device = "cpu"
+            self._llama = llama_cls(n_gpu_layers=0, **options)
+
+    def complete_json(
+        self, messages: list[dict[str, str]], schema: dict[str, Any], *, max_tokens: int,
+    ) -> str:
+        if self._llama is None:
+            raise RuntimeError(f"Model {self.model_id} has been unloaded.")
+        response = self._llama.create_chat_completion(
+            messages=messages,
+            response_format={"type": "json_object", "schema": schema},
+            temperature=0.0,
+            max_tokens=max_tokens,
         )
+        return str(response["choices"][0]["message"]["content"])
 
     def synthesize_narrative(
         self,
@@ -156,6 +291,8 @@ def register_local_gguf_models(
     llama_cls: Any | None = None,
 ) -> list[str]:
     """ComfyUI-style models/llm/*.gguf auto-discovery into ModelManager."""
+    from continuum.engine.model_manager import ModelSpec
+
     llm_dir = Path(models_dir) / "llm"
     llm_dir.mkdir(parents=True, exist_ok=True)
     discovered: list[str] = []

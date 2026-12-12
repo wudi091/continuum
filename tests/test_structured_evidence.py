@@ -1,0 +1,319 @@
+import json
+from threading import Event
+from time import monotonic, sleep
+
+from fastapi.testclient import TestClient
+
+from continuum.api.backend import create_backend_app
+from continuum.retrieval.opengym_evidence import opengym_evidence_fields
+
+
+class FieldPlannerStub:
+    def __init__(self):
+        self.calls = []
+
+    def complete_json(self, messages, schema, *, max_tokens):
+        payload = json.loads(messages[-1]["content"])
+        assert set(payload) == {"question", "fields", "members", "dates"}
+        self.calls.append(payload)
+        name, operator, literal, member = {
+            "12月8日那次训练标题是推日吗？": ("session.title", "contains", "推日", ""),
+            "12月8日的卧推做了两组吗？": ("session.sets", "eq", "两", "0025"),
+            "12月8日清单中有划船吗？": ("session.logged", "exists", "", "0861"),
+            "12月8日实际练过划船吗？": ("session.performed", "exists", "", "0861"),
+            "12月8日有称重记录吗？": ("weighing.recorded", "exists", "", ""),
+            "列出推日训练记录。": ("session.title", "contains", "推日", ""),
+        }[payload["question"]]
+        return {"field": name, "op": operator, "literal": literal, "member": member, "dates": []}
+
+
+def test_native_fields_prove_record_membership_and_find_lists_in_one_model_call(tmp_path):
+    model = FieldPlannerStub()
+    fields = opengym_evidence_fields({"0025": "barbell bench press", "0861": "cable seated row"})
+    app = create_backend_app(tmp_path, admin_token="field-test", enable_semantic_search=False,
+                             enable_background_worker=False, evidence_model=model, evidence_fields=fields)
+    admin = {"Authorization": "Bearer field-test"}
+    with TestClient(app) as client:
+        def write(entity, day, title, value, kind="session", privacy=1):
+            response = client.post("/v1/records", headers=admin, json={
+                "entity_id": entity, "domain": "workout", "kind": kind, "summary": title,
+                "source_id": "gym", "occurred_at": f"2026-12-{day:02d}T12:00:00+08:00", "privacy_level": privacy,
+                "data": {"key": entity, "value": value},
+            })
+            response.raise_for_status()
+            return response.json()["record"]
+
+        bench = {"entries": [{"id": "0025", "sets": [{"done": True}, {"done": False}, {"done": True}]}]}
+        visible = write("log-8", 8, "推日 · 胸肩三头", bench)
+        write("log-5", 5, "推日 · 胸肩三头", bench)
+        write("log-9", 9, "拉日 · 背阔二头", bench)
+        write("restricted", 8, "拉日 · 背阔二头", {"entries": [{"id": "0861", "sets": [{"done": True}]}]}, privacy=0)
+        weight = write("weigh-8", 8, "", {"t": 1796702400000, "w": 70}, "weigh_in")
+        response = client.post("/v1/apps", headers=admin, json={
+            "app_id": "typed-reader", "name": "Typed Reader", "can_write": False,
+            "allowed_domains": ["workout"], "max_privacy_level": 1,
+        })
+        response.raise_for_status()
+        reader = {"Authorization": f"Bearer {response.json()['api_token']}"}
+
+        def ask(question, **extra):
+            response = client.post("/v1/search/evidence", headers=reader, json={
+                "query": question, "group_by": "key", "timezone": "Asia/Shanghai", **extra,
+            })
+            response.raise_for_status()
+            return response.json()
+
+        answer = ask("12月8日那次训练标题是推日吗？")
+        assert answer["verdict"] == "yes"
+        assert answer["sources_considered"] == 1
+        assert answer["citations"][0]["event_id"] == visible["event_id"]
+        assert "/occurred_at" in answer["citations"][0]["pointers"]
+        answer = ask("12月8日的卧推做了两组吗？")
+        assert answer["verdict"] == "yes"
+        assert answer["citations"][0]["value"] == 2
+        assert "/data/value/entries/0/sets" in answer["citations"][0]["pointers"]
+        assert ask("12月8日清单中有划船吗？")["verdict"] == "no"
+        assert ask("12月8日实际练过划船吗？")["verdict"] == "unknown"
+        assert ask("12月8日有称重记录吗？")["citations"][0]["event_id"] == weight["event_id"]
+        assert ask("12月8日有称重记录吗？", end="2026-12-07")["verdict"] == "unknown"
+
+        count = len(model.calls)
+        answer = ask("列出推日训练记录。", mode="confirmed-list")
+        assert answer["items"] == ["log-5", "log-8"]
+        assert answer["recap"] == {"log-5": "yes", "log-8": "yes", "log-9": "no"}
+        assert len(model.calls) == count + 1
+
+
+def test_search_excludes_matching_records_and_sums_named_exercise_before_top_k(tmp_path):
+    excluded = "2026年12月除了推日，还做了哪些训练动作？"
+    short_exclusion = "2026年12月的非推日练了什么？"
+    aggregate = "2026年12月杠铃平板卧推总共完成了几组？"
+    conflict = "2026年12月杠铃平板卧推一共多少组？"
+    grouped = "2026年12月按周分别完成了多少组杠铃平板卧推？"
+    average = "2026年12月平均每次完成多少组杠铃平板卧推？"
+    month = "2026年12月练了什么？"
+    unsupported = "每周各有哪些训练，还要比较时长。"
+    ordinary = "查一下训练档案"
+
+    class Model:
+        review_calls = 0
+
+        def complete_json(self, messages, schema, *, max_tokens):
+            payload = json.loads(messages[-1]["content"])
+            question = payload["question"]
+            source = json.loads(messages[1]["content"])
+            assert question != "旅行备忘", "An exact archive hit should not invoke the model"
+            assert "views" in source
+            if "aggregation" in payload:
+                if question == average:
+                    return {"operation": "average", "quote": "平均每次完成多少组"}
+                return {"operation": "sum", "quote": "总共完成了几组"}
+            predicates = []
+            if question == excluded:
+                predicates.append({"quote": "除了推日", "field": "session.title", "op": "contains",
+                                   "literal": "推日", "member": "", "negated": True})
+                if "task" in payload:
+                    self.review_calls += 1
+                    return {"can_list": True}
+            elif question == short_exclusion:
+                predicates.append({"quote": "非推日", "field": "session.title", "op": "contains",
+                                   "literal": "推", "member": "", "negated": True})
+            elif question == month:
+                predicates.append({"quote": next(iter(payload["dates"].values())), "field": "session.started",
+                                   "op": "exists", "literal": "", "member": "", "negated": False})
+            elif question == conflict:
+                predicates.append({"quote": "杠铃平板卧推", "field": "session.title", "op": "contains",
+                                   "literal": "杠铃平板卧推", "member": "", "negated": False})
+            summed = question in (aggregate, conflict, grouped, average)
+            mode = {ordinary: "search", unsupported: "unsupported", excluded: "unsupported"}.get(question, "list")
+            return {
+                "mode": "sum" if summed else mode,
+                "view": "workout/session", "dates": list(map(int, source["dates"])), "order": "all",
+                "filters": predicates,
+                "measure": {"quote": "杠铃平板卧推" if summed else "", "field": "session.sets" if summed else "",
+                            "member": "0025" if summed else "", "grouping": "按周分别" if question == grouped else ""},
+            }
+
+        def close(self):
+            pass
+
+    model = Model()
+    app = create_backend_app(tmp_path, admin_token="native-search-test", enable_background_worker=False,
+                             search_model=model, structured_record_limit=4,
+                             evidence_fields=opengym_evidence_fields({"0025": "杠铃平板卧推", "0861": "划船"}))
+    admin = {"Authorization": "Bearer native-search-test"}
+    with TestClient(app) as client:
+        def write(entity, date, title, counts, privacy=1):
+            data = {"entries": [{"id": member, "sets": [{"reps": 8}] if groups is None else [{"done": True}] * groups}
+                                for member, groups in counts.items()]}
+            response = client.post("/v1/records", headers=admin, json={
+                "entity_id": entity, "domain": "workout", "kind": "session", "summary": title,
+                "occurred_at": date + "T12:00:00+08:00", "source_id": "gym", "privacy_level": privacy,
+                "data": {"key": entity, "value": data},
+            })
+            response.raise_for_status()
+            return response.json()["record"]["archive_version"]
+
+        write("old", "2026-11-29", "拉日", {"0025": 6})
+        write("pull", "2026-12-02", "拉日", {"0861": 4})
+        first = write("push-1", "2026-12-04", "推日", {"0025": 5, "0861": 3})
+        write("push-2", "2026-12-08", "推日", {"0025": 5, "0861": 2})
+        write("private", "2026-12-09", "拉日", {"0025": 9}, privacy=0)
+
+        response = client.post("/v1/apps", headers=admin, json={
+            "app_id": "native-reader", "name": "Native Search Reader", "can_write": False,
+            "allowed_domains": ["workout", "notes"], "max_privacy_level": 1,
+        })
+        response.raise_for_status()
+        reader = {"Authorization": f"Bearer {response.json()['api_token']}"}
+        owner = client.post("/v1/auth/setup", json={
+            "username": "personal-owner", "display_name": "档案本人", "password": "TestPersonalOwnerPassword!2026",
+        })
+        owner.raise_for_status()
+        owner_headers = {"X-Continuum-CSRF": owner.json()["csrf_token"]}
+        assert client.get("/v1/status").json()["structured_search"] == "idle"
+
+        def ask(question, *, headers=reader, **options):
+            response = client.post("/v1/search", headers=headers, json={
+                "query": question, "timezone": "Asia/Shanghai", **options,
+            })
+            response.raise_for_status()
+            return response.json()
+
+        listing = ask(excluded)
+        assert listing["structured"]["filters"][0]["negated"]
+        assert model.review_calls == 1
+        assert [row["entity_id"] for row in listing["results"]] == ["pull"]
+        assert listing["results"][0]["exercises"][0]["sets"] == 4
+
+        month_list = ask(month)
+        assert month_list["structured"]["filters"] == []
+        assert [row["entity_id"] for row in month_list["results"]] == ["push-2", "push-1", "pull"]
+
+        summed = ask(aggregate, top_k=1)
+        assert summed["structured"]["value"] == 10
+        assert summed["structured"]["matched_records"] == 2
+        assert [row["entity_id"] for row in summed["results"]] == ["push-2"]
+        assert summed["results"][0]["measure"]["value"] == 5
+        assert "/data/value/entries/0/sets" in summed["results"][0]["measure"]["pointers"]
+        assert [row["value"] for row in summed["structured"]["contributors"]] == [5, 5]
+        assert ask(aggregate, version=first)["structured"]["value"] == 5
+        assert ask(aggregate, start="2027-01-01")["structured"]["value"] is None
+
+        personal = ask(aggregate, headers=owner_headers)
+        assert personal["structured"]["value"] == 19
+        before_notes = personal["archive_version"]
+        note = client.post("/v1/records", headers=admin, json={
+            "entity_id": "travel-note", "domain": "notes", "kind": "memo", "summary": "旅行备忘",
+            "occurred_at": "2026-12-09T12:00:00+08:00", "source_id": "personal-notes", "privacy_level": 0,
+            "data": {"key": "travel-note", "value": {"text": "旅行备忘"}},
+        })
+        note.raise_for_status()
+        across_archives = ask("旅行备忘", headers=owner_headers)
+        assert "structured" not in across_archives
+        assert [row["entity_id"] for row in across_archives["results"]] == ["travel-note"]
+        assert ask(aggregate, headers=owner_headers, version=before_notes)["structured"]["value"] == 19
+        assert ask(aggregate)["structured"]["value"] == 10
+        forbidden = client.post("/v1/search", headers=reader, json={"query": "档案", "domains": ["outside"]})
+        assert forbidden.status_code == 403
+
+        unresolved = ask(unsupported)
+        assert unresolved["structured"]["operation"] == "unresolved"
+        assert unresolved["results"] == []
+        assert ask(conflict)["structured"]["operation"] == "unresolved"
+        assert ask(grouped)["structured"]["operation"] == "unresolved"
+        assert ask(average)["structured"]["operation"] == "unresolved"
+        assert "structured" not in ask(ordinary)
+        assert "structured" not in ask("推日", lexical_only=True)
+
+        write("different-title", "2026-12-03", "推力练习", {"0861": 2})
+        short = ask(short_exclusion)
+        assert short["structured"]["filters"][0]["value"] == "推日"
+        assert [row["entity_id"] for row in short["results"]] == ["different-title", "pull"]
+        assert ask(short_exclusion, end="2026-12-03")["structured"]["reason"] == "ambiguous_filter"
+
+        write("incomplete", "2026-12-03", "推日", {"0025": None})
+        assert ask(aggregate)["structured"]["reason"] == "range_too_large"
+        assert ask(aggregate, start="2026-12-03", end="2026-12-08")["structured"]["reason"] == "missing_evidence"
+
+
+def test_search_warmup_and_timeout_keep_inference_admission_bounded(tmp_path):
+    warming = Event()
+    release_warm = Event()
+    slow = Event()
+    release_slow = Event()
+    mixed_slow = Event()
+    release_mixed = Event()
+    calls = []
+
+    class Model:
+        def complete_json(self, messages, schema, *, max_tokens):
+            question = json.loads(messages[-1]["content"])["question"]
+            calls.append(question)
+            if not question:
+                warming.set()
+                assert release_warm.wait(5)
+            elif question == "上次练了什么":
+                slow.set()
+                assert release_slow.wait(5)
+            elif question == "有哪些出行安排":
+                mixed_slow.set()
+                assert release_mixed.wait(5)
+            return {"mode": "list", "view": "workout/session", "dates": [], "order": "latest", "filters": [],
+                    "measure": {"field": "", "member": "", "quote": "", "grouping": ""}}
+
+        def close(self):
+            pass
+
+    fields = opengym_evidence_fields({"0025": "杠铃平板卧推"})
+    app = create_backend_app(tmp_path, admin_token="bounded-search-test", enable_background_worker=False,
+                             search_model=Model(), evidence_fields=fields, structured_prewarm=True, structured_timeout=0.15)
+    headers = {"Authorization": "Bearer bounded-search-test"}
+    with TestClient(app) as client:
+        def ask(question, **extra):
+            response = client.post("/v1/search", headers=headers,
+                                   json={"query": question, "domains": ["workout"], **extra})
+            response.raise_for_status()
+            return response.json()
+
+        def await_ready():
+            deadline = monotonic() + 3
+            while monotonic() < deadline:
+                if client.get("/v1/status", headers=headers).json()["structured_search"] == "ready":
+                    return
+                sleep(0.02)
+            raise AssertionError("The planner did not release its inference slot")
+
+        try:
+            assert warming.wait(2)
+            assert ask("上次练了什么")["structured"]["reason"] == "warming"
+            assert "structured" not in ask("推日", lexical_only=True)
+            release_warm.set()
+            await_ready()
+
+            assert ask("上次练了什么")["structured"]["reason"] == "timeout"
+            assert slow.is_set()
+            assert ask("这个月练了什么")["structured"]["reason"] == "busy"
+            assert calls == ["", "上次练了什么"]
+            release_slow.set()
+            await_ready()
+
+            assert ask("上次练了什么")["structured"]["operation"] == "list"
+            assert calls == ["", "上次练了什么"]
+
+            for domain, kind in (("workout", "session"), ("notes", "memo")):
+                written = client.post("/v1/records", headers=headers, json={
+                    "entity_id": f"budget-test-{domain}", "domain": domain, "kind": kind, "summary": "本地记录",
+                    "occurred_at": "2026-12-03T12:00:00+08:00", "source_id": "budget-test", "privacy_level": 0,
+                    "data": {"key": domain, "value": {"entries": []}},
+                })
+                written.raise_for_status()
+            ordinary = ask("有哪些出行安排", domains=None)
+            assert mixed_slow.is_set()
+            assert ordinary["search_fallback"] == "timeout"
+            assert ordinary["results"] == []
+            assert ask("这个月练了什么")["structured"]["reason"] == "busy"
+        finally:
+            release_slow.set()
+            release_warm.set()
+            release_mixed.set()

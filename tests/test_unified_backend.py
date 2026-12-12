@@ -12,6 +12,63 @@ def _auth(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
+def test_cross_app_aggregate_respects_snapshot_grants_and_redactions(tmp_path):
+    app = create_backend_app(tmp_path, admin_token="test", enable_semantic_search=False)
+    with TestClient(app, headers=_auth("test")) as client:
+        def grant(name, domains):
+            response = client.post("/v1/apps", json={"app_id": name, "name": name, "allowed_domains": domains})
+            response.raise_for_status()
+            return _auth(response.json()["api_token"])
+
+        dashboard = grant("dashboard", ["ledger", "work"])
+        ledger = grant("bookkeeper", ["ledger"])
+        for i, (domain, data) in enumerate([
+            ("ledger", {"project": "A", "amount": 400, "private_note": 42}),
+            ("ledger", {"project": "A", "amount": 100}),
+            ("ledger", {"project": "B", "amount": 75}),
+            ("work", {"project_id": "A", "minutes": 50}),
+            ("work", {"project_id": "A", "minutes": 90}),
+            ("work", {"project_id": "A", "minutes": 999}),
+        ]):
+            response = client.post("/v1/records", json={"domain": domain, "kind": "entry", "entity_id": f"r{i}",
+                                   "occurred_at": "2026-11-30T18:00:00Z", "privacy_level": 0 if i == 5 else 1,
+                                   "data": data})
+            response.raise_for_status()
+        req = {"timezone": "Asia/Shanghai", "start": "2026-12-01", "metrics": {
+            "cost": {"domain": "ledger", "kind": "entry", "op": "sum", "field": "amount", "group_by": "project"},
+            "duration": {"domain": "work", "kind": "entry", "op": "avg", "field": "minutes", "group_by": "project_id"},
+        }}
+        url = "/v1/records/aggregate"
+        assert client.post(url, headers=ledger, json=req).status_code == 403
+        result = client.post(url, headers=dashboard, json=req).json()
+        groups = {row["key"]: row["metrics"] for row in result["groups"]}
+        assert groups["A"]["cost"]["value"] == 500 and groups["A"]["duration"]["value"] == 70
+        assert groups["B"]["duration"]["value"] is None
+        assert len(groups["A"]["duration"]["sample_event_ids"]) == 2
+        client.delete("/v1/records/r0").raise_for_status()
+        historical = client.post(url, headers=dashboard, json={**req, "version": result["archive_version"]})
+        assert historical.json() == result
+        details = {**req, "version": result["archive_version"], "details": {"key": "A", "limit": 2}}
+        details["metrics"] = {**req["metrics"], "largest": {**req["metrics"]["cost"], "op": "max"}}
+        page = client.post(url, headers=dashboard, json=details).json()
+        assert len(page["records"]) == 2 and page["next_cursor"]
+        details["details"]["before"] = page["next_cursor"]
+        tail = client.post(url, headers=dashboard, json=details).json()
+        assert tail["next_cursor"] is None
+        records = page["records"] + tail["records"]
+        assert sorted(r["entity_id"] for r in records) == ["r0", "r1", "r3", "r4"]
+        assert all("private_note" not in r["data"] for r in records)
+        assert all(r["metrics"] == ["cost", "largest"] for r in records if r["domain"] == "ledger")
+        assert client.post(url, headers=ledger, json=details).status_code == 403
+        fresh = client.post(url, headers=dashboard, json=req).json()
+        assert [item["key"] for item in fresh["groups"]] == ["A", "B"]
+        assert fresh["groups"][0]["metrics"]["cost"]["value"] == 100
+        hidden = {**req["metrics"]["cost"], "field": "private_note", "where": {"project": "A"}}
+        filtered = client.post(url, headers=dashboard, json={"metrics": {"secret": hidden}, "version": 6}).json()
+        assert filtered["groups"][0]["metrics"]["secret"]["value"] is None
+        assert filtered["groups"][0]["metrics"]["secret"]["missing"] == 2
+
+
 def test_admin_console_serves_assets_and_uses_the_bootstrap_app(tmp_path: Path) -> None:
     token = "test-console-admin-token"
     app = create_backend_app(tmp_path, admin_token=token, enable_semantic_search=False)
@@ -38,6 +95,15 @@ def test_admin_console_serves_assets_and_uses_the_bootstrap_app(tmp_path: Path) 
                 assert f'from "{sdk_import}"' in response.text
                 sdk = client.get(response.url.join(sdk_import))
                 assert sdk.status_code == 200 and "javascript" in sdk.headers["Content-Type"]
+
+        assert 'href="/search"' in page.text
+        search = client.get("/search")
+        assert search.status_code == 200 and token not in search.text
+        assert search.headers["Content-Security-Policy"] == page.headers["Content-Security-Policy"]
+        assert search.headers["Cache-Control"] == "no-store"
+        for asset in ("/assets/search.js", "/assets/search.css"):
+            assert asset in search.text and client.get(asset).status_code == 200
+        assert client.post("/v1/search", json={"query": "未授权"}).status_code == 401
 
         assert client.get("/v1/apps").status_code == 401
         admin = client.get("/v1/apps", headers=_auth(token)).json()["apps"][0]

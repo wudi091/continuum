@@ -18,7 +18,7 @@ def default_models_dir() -> Path:
     if env and env.strip():
         return Path(env).expanduser().resolve()
     repo_models = Path(__file__).resolve().parents[1] / "models"
-    if repo_models.exists():
+    if repo_models.is_dir() and (repo_models.parent / "pyproject.toml").is_file():
         return repo_models
     return (default_data_dir() / "models").resolve()
 

@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#182b46">
+  <title>档案检索 | Continuum</title>
+  <link rel="stylesheet" href="/assets/search.css">
+  <script type="module" src="/assets/search.js"></script>
+</head>
+<body data-mode="live">
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="/search" aria-label="Continuum 档案检索">
+        <span class="brand-mark" aria-hidden="true"></span>Continuum
+      </a>
+      <div class="header-actions">
+        <span id="environment" class="environment">连接中</span>
+        <a id="admin-link" class="quiet-button" href="/">系统管理</a>
+        <button id="view-samples" type="button" class="quiet-button" hidden>查看样本</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <section class="search-surface" aria-labelledby="page-title">
+      <div class="search-heading">
+        <div>
+          <h1 id="page-title">档案检索</h1>
+          <p>用自然语言或编号找记录，查看命中依据和修订历史。</p>
+        </div>
+        <span id="fixture-clock" class="fixture-clock" hidden></span>
+      </div>
+
+      <form id="search-form" role="search" method="post">
+        <label for="query" class="visually-hidden">检索问题</label>
+        <div class="composer">
+          <textarea id="query" data-query required disabled rows="2" maxlength="500"
+            placeholder="例如：溪塘走廊壁灯定在哪天更换镇流器？"></textarea>
+          <button id="run" class="primary-button" data-query type="submit" aria-keyshortcuts="Control+Enter Meta+Enter" disabled>
+            <span class="search-icon" aria-hidden="true"></span>检索
+          </button>
+          <button id="stop" class="stop-button" type="button" hidden>停止等待</button>
+        </div>
+        <div class="search-settings">
+          <label class="scope-control" for="scope">档案库
+            <select id="scope" data-query disabled>
+              <option value="">全部档案</option>
+            </select>
+          </label>
+          <details id="filters">
+            <summary>筛选条件 <span id="filter-count" hidden></span></summary>
+            <div class="filter-fields">
+              <label for="date-from">事件起日<input id="date-from" type="date" data-query disabled></label>
+              <label for="date-to">事件止日<input id="date-to" type="date" data-query disabled></label>
+              <label for="evidence">事件状态
+                <select id="evidence" data-query disabled>
+                  <option value="">自动识别</option>
+                  <option value="any">不限状态</option>
+                  <option value="planned">已安排</option>
+                  <option value="completed">已完成</option>
+                  <option value="cancelled">已取消</option>
+                </select>
+              </label>
+              <label for="method">检索方式
+                <select id="method" data-query disabled>
+                  <option value="">自然语言</option>
+                  <option value="lexical">关键词</option>
+                </select>
+              </label>
+            </div>
+          </details>
+          <button id="show-examples" class="text-button examples-link" type="button" hidden>示例问题</button>
+          <button id="open-report" class="text-button examples-link" type="button" hidden>跨表统计</button>
+        </div>
+        <div id="snapshot" class="snapshot-notice" hidden>
+          <span id="snapshot-label"></span>
+          <button id="latest" class="text-button" type="button">查最新档案</button>
+        </div>
+        <p id="form-error" role="alert" hidden></p>
+      </form>
+      <noscript>启用 JavaScript 后可使用档案检索。</noscript>
+    </section>
+
+    <div class="workspace-grid">
+      <div class="primary-column">
+        <section id="starter" class="sheet starter" aria-labelledby="starter-heading">
+          <h2 id="starter-heading" tabindex="-1">正在连接档案库</h2>
+          <div id="starter-content"></div>
+        </section>
+        <section id="results" class="sheet results" aria-labelledby="results-heading" hidden>
+          <header class="sheet-head">
+            <div>
+              <h2 id="results-heading" tabindex="-1">检索结果</h2>
+              <p id="result-context" class="context"></p>
+            </div>
+            <span id="elapsed" class="elapsed" aria-hidden="true"></span>
+          </header>
+          <p id="run-status" role="status"></p>
+          <details id="plan" class="plan" hidden>
+            <summary><span id="plan-line">实际检索条件</span></summary>
+            <dl id="plan-fields" class="metadata"></dl>
+          </details>
+          <div id="report-answer" hidden></div>
+          <div id="result-state" class="result-state" hidden></div>
+          <ul id="hits" class="record-list" aria-label="匹配档案"></ul>
+        </section>
+      </div>
+
+      <div class="detail-column">
+        <aside id="scope-panel" class="sheet scope-panel" aria-labelledby="scope-heading" hidden>
+          <header class="sheet-head">
+            <h2 id="scope-heading">档案库</h2>
+            <span id="scope-total" class="scope-total"></span>
+          </header>
+          <ul id="scope-list" class="scope-list"></ul>
+        </aside>
+
+        <aside id="inspector" class="sheet inspector" aria-labelledby="inspector-heading" tabindex="-1" hidden>
+          <header class="sheet-head">
+            <h2 id="inspector-heading">档案详情</h2>
+            <button id="back-results" type="button" class="quiet-button back-results">返回结果</button>
+          </header>
+          <div id="record-detail"></div>
+          <section id="history" class="history">
+            <button id="history-toggle" class="quiet-button" type="button" aria-controls="history-content" aria-expanded="false">
+              查看修订历史
+            </button>
+            <div id="history-content" hidden></div>
+          </section>
+        </aside>
+      </div>
+    </div>
+  </main>
+
+  <dialog id="report" aria-labelledby="report-heading">
+    <header class="sheet-head">
+      <h2 id="report-heading">跨表统计</h2>
+      <button id="close-report" type="button" class="quiet-button">关闭</button>
+    </header>
+    <div id="report-library" class="report-actions" hidden>
+      <label>已存方案<select id="saved-report"></select></label>
+      <button type="button" id="delete-report" class="quiet-button" disabled>删除方案</button>
+    </div>
+    <form id="report-form">
+      <div class="report-actions">
+        <label>起日<input type="date" name="start"></label>
+        <label>止日<input type="date" name="end"></label>
+        <label>归并到主表<select id="entity-table"><option value="">直接按原值分组</option></select></label>
+        <label hidden>显示名称<select id="entity-label"></select></label>
+      </div>
+      <div id="metric-list"></div>
+      <div class="report-actions">
+        <button type="submit" class="primary-button">计算</button>
+        <button id="add-metric" type="button" class="quiet-button">添加指标</button>
+        <span id="report-status" class="context" role="status"></span>
+      </div>
+    </form>
+    <div id="report-result" tabindex="-1"></div>
+    <form id="save-report" class="report-actions" hidden>
+      <label>方案名称<input required maxlength="64" placeholder="例如：项目支出与工时" name="title"></label>
+      <button type="submit" class="quiet-button">保存指标和关联</button>
+    </form>
+    <p id="library-status" class="context" role="status"></p>
+  </dialog>
+  <dialog id="samples" aria-labelledby="samples-heading">
+    <header class="sheet-head">
+      <h2 id="samples-heading">样本档案</h2>
+      <button id="close-samples" class="quiet-button" type="button">关闭</button>
+    </header>
+    <ul id="sample-list" class="record-list"></ul>
+  </dialog>
+</body>
+</html>

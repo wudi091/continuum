@@ -4,6 +4,7 @@ import hashlib
 import json
 import mimetypes
 import os
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable
@@ -73,6 +74,9 @@ class VaultStore:
         self.manifest_path = self.root / "manifest.json"
         self.sources_path = self.root / "sources.json"
         self.write_lock = FileLock(str(self.root / ".write.lock"), timeout=30)
+        self.writer_queue = threading.RLock()
+        self._manifest_cache: VaultManifest | None = None
+        self._manifest_stamp: tuple[int, int, int] | None = None
 
         self.blobs_dir.mkdir(parents=True, exist_ok=True)
         self.events_dir.mkdir(parents=True, exist_ok=True)
@@ -171,8 +175,26 @@ class VaultStore:
         return list(data.get("watched_dirs", []))
 
     def read_manifest(self) -> VaultManifest:
-        raw = self.manifest_path.read_text(encoding="utf-8")
-        return VaultManifest.model_validate_json(raw)
+        return VaultManifest.model_validate_json(self.manifest_path.read_bytes())
+
+    def _stamp(self) -> tuple[int, int, int]:
+        stat = self.manifest_path.stat()
+        return stat.st_ino, stat.st_mtime_ns, stat.st_size
+
+    def _locked_manifest(self) -> VaultManifest:
+        # Writers replace the file atomically, including commits by other backend processes.
+        stamp = self._stamp()
+        if self._manifest_cache is None or stamp != self._manifest_stamp:
+            self._manifest_cache = self.read_manifest()
+            self._manifest_stamp = stamp
+        return self._manifest_cache
+
+    def batches_after(self, version: int) -> list[BatchManifestEntry]:
+        with self.write_lock:
+            batches = self._locked_manifest().batches
+            if version and (version > len(batches) or batches[version - 1].version_id != version):
+                return [entry for entry in batches if entry.version_id > version]
+            return batches[version:]
 
     def commit_batch(
         self,
@@ -182,7 +204,7 @@ class VaultStore:
     ) -> BatchManifestEntry:
         """Append immutable event & optional asset batches and advance archive_version atomically."""
         with self.write_lock:
-            manifest = self.read_manifest()
+            manifest = self._locked_manifest()
             next_version = manifest.latest_version + 1
             event_list = list(events)
             asset_list = list(assets) if assets is not None else []
@@ -221,9 +243,12 @@ class VaultStore:
                 committed_at=datetime.now(timezone.utc),
                 coverage_windows=coverage_windows or [],
             )
-            manifest.batches.append(entry)
-            manifest.latest_version = next_version
-            self._write_manifest_atomic(manifest)
+            updated = manifest.model_copy(update={
+                "batches": [*manifest.batches, entry.model_copy(deep=True)], "latest_version": next_version,
+            })
+            self._write_manifest_atomic(updated)
+            self._manifest_cache = updated
+            self._manifest_stamp = self._stamp()
             return entry
 
     def read_batch_events(self, entry: BatchManifestEntry) -> list[EventRecord]:
@@ -266,7 +291,7 @@ class VaultStore:
         os.replace(tmp, path)
 
     def _write_manifest_atomic(self, manifest: VaultManifest) -> None:
-        self._write_json_atomic(self.manifest_path, manifest.model_dump(mode="json"))
+        self._write_bytes_atomic(self.manifest_path, manifest.model_dump_json().encode("utf-8"))
 
     @classmethod
     def _write_json_atomic(cls, path: Path, data: object) -> None:

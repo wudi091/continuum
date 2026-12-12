@@ -23,9 +23,7 @@ def test_core_modules_contain_no_windows_hardcoding() -> None:
         # No hardcoded drive letters like C:\ or D:\ anywhere in continuum/
         assert not _WIN_DRIVE_RE.search(text), f"Hardcoded Windows drive path found in continuum/{rel}"
 
-        # Win32-only APIs are forbidden in all non-GUI core modules
-        if rel != "desktop_gui.py":
-            assert not _WIN_ONLY_API_RE.search(text), f"Windows-only API found in core module continuum/{rel}"
+        assert not _WIN_ONLY_API_RE.search(text), f"Windows-only API found in core module continuum/{rel}"
 
 
 def test_posix_relpath_safety_and_cross_os_vault_portability(tmp_path: Path) -> None:

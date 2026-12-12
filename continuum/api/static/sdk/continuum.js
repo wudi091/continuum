@@ -14,6 +14,26 @@ const IDB_NAME = "continuum_sdk_keys_v1";
 const IDB_STORE = "dpop_keys";
 const REFRESH_SKEW_MS = 30_000;
 
+// Opt in when record fields or grouping keys can exceed the JS safe integer range.
+function parseJson(text) {
+  return JSON.parse(text, (_, value, context) => {
+    if (typeof value === "number" && !Number.isSafeInteger(value) && /^-?\d+$/.test(context?.source ?? "")) {
+      return BigInt(context.source);
+    }
+    return value;
+  });
+}
+
+function jsonText(value, indent) {
+  return JSON.stringify(value, (_, item) => {
+    if (typeof item !== "bigint") return item;
+    if (!JSON.rawJSON) throw new Error("当前浏览器不支持精确写入大整数。");
+    return JSON.rawJSON(String(item));
+  }, indent);
+}
+
+export const recordJson = { parse: parseJson, stringify: jsonText };
+
 export class ContinuumError extends Error {
   constructor(message, { status = 0, code = "", detail = null } = {}) {
     super(message);
@@ -199,6 +219,7 @@ export class ContinuumClient {
     this.records = {
       list: (params = {}, options) => this._recordsList(params, options),
       query: (body = {}, options) => this.json("/v1/records/query", { ...options, method: "POST", body }),
+      aggregate: (body, options) => this.json("/v1/records/aggregate", { ...options, method: "POST", body }),
       get: (entityId, { version, signal } = {}) =>
         this.json(`/v1/records/${encodeURIComponent(entityId)}${version ? `?version=${encodeURIComponent(version)}` : ""}`, { signal }),
       history: (entityId, options) => this.json(`/v1/records/${encodeURIComponent(entityId)}/history`, options),

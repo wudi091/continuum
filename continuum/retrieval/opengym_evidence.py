@@ -1,0 +1,93 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from functools import partial
+from math import isfinite
+from typing import Any, Literal
+
+from continuum.retrieval.structured_evidence import EvidenceField, FieldObservation, read_field_observation
+
+
+def _data(record: Mapping[str, Any]) -> dict[str, Any]:
+    value = record.get("data", {}).get("value")
+    return value if isinstance(value, dict) else {}
+
+
+def _title(record: Mapping[str, Any], _member: str) -> FieldObservation | None:
+    title = record.get("summary")
+    return FieldObservation(title, ("/summary",)) if isinstance(title, str) and title.strip() else None
+
+
+def _timestamp(key: str, record: Mapping[str, Any], _member: str) -> FieldObservation | None:
+    value = _data(record).get(key)
+    return FieldObservation(True, (f"/data/value/{key}",)) if type(value) is int and value > 0 else None
+
+
+def _length(key: str, record: Mapping[str, Any], _member: str) -> FieldObservation | None:
+    value = _data(record).get(key)
+    return FieldObservation(len(value), (f"/data/value/{key}",)) if isinstance(value, list) else None
+
+
+def _weighing(record: Mapping[str, Any], member: str) -> FieldObservation | None:
+    weight = _data(record).get("w")
+    timestamp = _timestamp("t", record, member)
+    if timestamp is None or type(weight) not in (int, float) or not isfinite(weight) or weight <= 0:
+        return None
+    return FieldObservation(True, (*timestamp.pointers, "/data/value/w"))
+
+
+def _exercise(
+    measure: Literal["logged", "performed", "sets"], record: Mapping[str, Any], member: str,
+) -> FieldObservation | None:
+    entries = _data(record).get("entries")
+    if not isinstance(entries, list) or any(not isinstance(row, dict) or not isinstance(row.get("id"), str) for row in entries):
+        return None
+    found = [(i, row) for i, row in enumerate(entries) if row["id"] == member]
+    if measure == "logged":
+        return FieldObservation(bool(found), ("/data/value/entries",))
+    if not found:
+        return None
+    paths = []
+    completed = 0
+    for i, entry in found:
+        sets = entry.get("sets")
+        if not isinstance(sets, list) or any(not isinstance(row, dict) or type(row.get("done")) is not bool for row in sets):
+            return None
+        completed += sum(item["done"] for item in sets)
+        paths.extend((f"/data/value/entries/{i}/id", f"/data/value/entries/{i}/sets"))
+    return FieldObservation(bool(completed) if measure == "performed" else completed, tuple(paths))
+
+
+def opengym_evidence_fields(exercises: Mapping[str, str]) -> dict[str, EvidenceField]:
+    """Describe OpenGym's native event payload for an opt-in evidence reader."""
+    counts = ("eq", "gte", "gt", "lte", "lt")
+    return {
+        "session.title": EvidenceField("workout", "session", "训练日志标题或训练类型，如推日和腿日", ("contains",), _title),
+        "session.started": EvidenceField("workout", "session", "训练事件是否有开始记录、该时间是否有实际训练记录", ("exists",), partial(_timestamp, "start")),
+        "session.ended": EvidenceField("workout", "session", "训练记录是否有结束时间、训练是否结束", ("exists",), partial(_timestamp, "end")),
+        "session.performed": EvidenceField("workout", "session", "询问某个动作做过或练过没有，依据实际完成组，member 为动作编号", ("exists",), partial(_exercise, "performed"), exercises, False),
+        "session.logged": EvidenceField("workout", "session", "仅查日志清单是否收录某动作，未完成的条目也可收录，member 为动作编号", ("exists",), partial(_exercise, "logged"), exercises),
+        "session.sets": EvidenceField("workout", "session", "某个动作实际完成的组数，member 为动作编号",
+                                      counts, partial(_exercise, "sets"), exercises, sum_unit="组",
+                                      sum_presence=partial(_exercise, "logged"),
+                                      project=lambda row, spec: {"exercises": completed_exercises(row, spec)}),
+        "session.entries": EvidenceField("workout", "session", "一次训练日志记了多少项动作", counts, partial(_length, "entries")),
+        "session.prs": EvidenceField("workout", "session", "本次训练刷新个人纪录 PR 的项数，问有无刷新用 exists", ("exists", *counts), partial(_length, "prs")),
+        "weighing.recorded": EvidenceField("workout", "weigh_in", "称重记录，档案里是否有实测体重的记录", ("exists",), _weighing),
+        "routine.title": EvidenceField("workout", "routine", "训练模板的名称，适用于问有没有某个模板", ("contains",), _title),
+    }
+
+
+def completed_exercises(record: Mapping[str, Any], spec: EvidenceField) -> list[dict[str, Any]]:
+    entries = _data(record).get("entries")
+    if not isinstance(entries, list):
+        return []
+    members = dict.fromkeys(entry["id"] for entry in entries
+                            if isinstance(entry, dict) and isinstance(entry.get("id"), str))
+    result = []
+    for member in members:
+        observed = read_field_observation(spec, record, member)
+        if observed is not None and type(observed.value) is int and observed.value > 0:
+            result.append({"name": spec.members.get(member, member), "sets": observed.value,
+                           "pointers": observed.pointers})
+    return result

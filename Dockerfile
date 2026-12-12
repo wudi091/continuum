@@ -1,3 +1,9 @@
+FROM python:3.12-slim AS llama-build
+
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential cmake ninja-build
+RUN CMAKE_ARGS="-DGGML_NATIVE=OFF -DGGML_CUDA=OFF" CMAKE_BUILD_PARALLEL_LEVEL=2 \
+    pip wheel --no-cache-dir --no-deps --wheel-dir=/wheels llama-cpp-python==0.3.16
+
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -5,6 +11,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     CONTINUUM_HOST=0.0.0.0 \
     CONTINUUM_PORT=8765 \
     CONTINUUM_DATA_DIR=/data \
+    CONTINUUM_MODELS_DIR=/data/models \
     CONTINUUM_ENABLE_SEMANTIC=0
 
 WORKDIR /app
@@ -12,12 +19,24 @@ WORKDIR /app
 COPY pyproject.toml ./
 COPY continuum ./continuum
 
-RUN pip install --no-cache-dir ".[api]" && \
+RUN --mount=type=bind,from=llama-build,source=/wheels,target=/wheels \
+    apt-get update && apt-get install -y --no-install-recommends libgomp1 && \
+    pip install --no-cache-dir ".[api]" /wheels/*.whl && \
     useradd --create-home --uid 10001 continuum && \
     mkdir -p /data && \
     chown -R continuum:continuum /data /app
 
 USER continuum
+
+RUN python - <<'PY'
+from pathlib import Path
+import llama_cpp
+
+weights = {".gguf", ".onnx", ".onnx_data", ".safetensors", ".pt", ".pth", ".bin"}
+for path in Path("/app").rglob("*"):
+    if path.suffix.lower() in weights:
+        raise SystemExit(f"Unexpected model weight in image: {path}")
+PY
 
 VOLUME ["/data"]
 EXPOSE 8765

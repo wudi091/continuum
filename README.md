@@ -2,7 +2,7 @@
 
 Cross-platform, local-first, bi-temporal personal data layer and AI backend engine.
 
-Continuum separates **immutable personal truth** (`Vault V2`) from **rebuildable read projections** (`SQLite WAL` / `PostgreSQL 16 + pgvector`), runs **in-process pure-CPU local models** (zero Ollama daemon, zero cloud leakage for `L0` raw data), and exposes **privacy-enforced, audited MCP tools** so both local models and external agents (Claude Code / Codex / Claude Desktop) can query personal history without ever leaking raw private content.
+Continuum separates **immutable personal truth** (`Vault V2`) from **rebuildable read projections** (`SQLite WAL` / `PostgreSQL 16 + pgvector`), runs **local models on CPU or GPU**, and exposes **privacy-enforced, audited MCP tools** so both local models and external agents (Claude Code / Codex / Claude Desktop) can query personal history without ever leaking raw private content.
 
 ---
 
@@ -20,10 +20,10 @@ Continuum separates **immutable personal truth** (`Vault V2`) from **rebuildable
 3. **Persistent Async Job Worker (`continuum/worker/`)**
    - `AsyncJobWorker`: SQLite/PG-backed `async_jobs` queue with idempotent enqueueing, retry → `dead` dead-lettering, stale-lock reclamation, and built-in `embed` / `enrich` (plus extensible custom) handlers.
 
-4. **Pure-CPU Local Advanced RAG & ComfyUI-Style DAG Core (`continuum/engine/`, `continuum/retrieval/`, `continuum/inference/`)**
+4. **Local Advanced RAG & ComfyUI-Style DAG Core (`continuum/engine/`, `continuum/retrieval/`, `continuum/inference/`)**
    - Serializable JSON DAG execution (`DAGExecutor`) with `(node_type, archive_version, inputs_hash)` caching and RAM-budget LRU `ModelManager`.
-   - In-process pure-CPU inference stack (auto-discovered from `models/`):
-     - Local GGUF LLM (`llama-cpp-python==0.3.2` AVX2 CPU wheel, `n_gpu_layers=0`): `qwen2.5-3b-instruct-q4_k_m.gguf` / `qwen2.5-1.5b-instruct-q4_k_m.gguf` + zero-model `rule_only` fallback.
+   - Local inference with automatic device selection
+     - GGUF search models run through a managed `llama-server` or in-process `llama-cpp-python`. Auto mode tries a GPU when the runtime detects support, then falls back to CPU on inference failure.
      - Local ONNX Bi-Encoder (`BAAI/bge-small-zh-v1.5`, 22.9 MB) + Cross-Encoder Reranker (`BAAI/bge-reranker-base`, 266.4 MB).
    - 6-stage Advanced RAG pipeline (`generic_pipeline.py`): time-window parsing → SQL hard filter (time / version / privacy) + Bi-Encoder broad recall → Cross-Encoder precision gate (dynamic cliff cut) → deterministic numeric aggregation & coverage-gap interval subtraction → single-step grounded synthesis → `CitationGuard`.
 
@@ -52,13 +52,16 @@ pip install -e ".[api]"
 python -m continuum.api.backend
 ```
 
-On Windows, `启动Continuum.bat` starts the same server. Open the admin console and create the owner account on first use. [Admin console](http://127.0.0.1:8765/)
+Open the admin console and create the owner account on first use. [Admin console](http://127.0.0.1:8765/)
 
-Install `.[api,local-llm]` to add local model support.
+Install `.[api,local-llm]` for local inference or provide a recent `llama-server` on `PATH`. For GPU acceleration, use a runtime built for your hardware and install the matching driver. Docker includes a CPU runtime. Python and Docker packages exclude model weights.
+
+In **Settings → 检索模型**, download a preset with SHA-256 verification or paste a public ModelScope or Hugging Face GGUF file URL. Select a model and Auto, CPU or GPU, then click **应用模型与设备**. The backend checks structured JSON output before saving the selection for the next start.
 
 Environment variables:
 - `CONTINUUM_DATA_DIR`: Data root for `vault/`, `state/index.db`, and `auth/auth.db` (default `~/.continuum`)
-- `CONTINUUM_MODELS_DIR`: Local ONNX/GGUF weights dir (default `./models`)
+- `CONTINUUM_MODELS_DIR`: Local weights directory. Defaults to the repository's `models/` when present, otherwise `<data root>/models`. Docker uses `/data/models`.
+- `CONTINUUM_LLAMA_SERVER`: Optional path to a `llama-server` executable. Automatic discovery checks `PATH` and `<models dir>/tools/*/`.
 - `CONTINUUM_HOST` / `CONTINUUM_PORT`: Bind address (default `127.0.0.1` / `8765`)
 - `CONTINUUM_ADMIN_TOKEN`: Optional explicit root admin token
 - `CONTINUUM_CORS_ORIGINS`: Comma-separated allowed origins (default `*`)
@@ -200,7 +203,7 @@ continuum/
 ├── worker/            # Persistent AsyncJobWorker (embed/enrich, retry & dead-letter)
 ├── retrieval/         # ONNX bge-small-zh embedder, bge-reranker-base, query compiler
 ├── engine/            # DAGExecutor, ModelManager, review & 6-stage Advanced RAG pipelines
-├── inference/         # Pure-CPU llama.cpp GGUF provider & rule_only fallback
+├── inference/         # CPU/GPU discovery, llama.cpp providers & rule_only fallback
 ├── api/               # Unified multi-app /v1 REST backend (Auth, CRUD, KV, Blobs, Search)
 ├── mcp_server/        # Fail-closed privacy & audit MCP gateway + stdio server
 sql/001_init.sql       # PostgreSQL 16 + pgvector schema

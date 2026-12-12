@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from itertools import combinations
+from typing import Any, Literal
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from referencing import Registry
 from referencing.jsonschema import DRAFT202012
+
+
+EvidenceState = Literal["planned", "completed", "cancelled"]
 
 
 class InvalidRecord(ValueError):
@@ -22,13 +26,26 @@ class InstallationConflict(ValueError):
     """An installation conflicts with existing data, a schema, or an App grant."""
 
 
+class SearchField(BaseModel):
+    """Expose a scalar property to structured queries. Integer sums require an explicit unit."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    description: str = Field(min_length=1, max_length=160)
+    sum_unit: str | None = Field(default=None, min_length=1, max_length=24)
+
+
 class TableDefinition(BaseModel):
     """App-independent contract for the JSON payload of one logical table."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     data_schema: dict[str, Any]
     references: dict[str, str] = Field(default_factory=dict)
+    search_fields: dict[str, SearchField] = Field(default_factory=dict)
+    search_evidence: dict[EvidenceState, dict[str, str | int | float | bool | None]] = Field(
+        default_factory=dict,
+        description="Payload field equalities for records written under this schema. An empty predicate covers all of them.",
+    )
 
     @model_validator(mode="after")
     def normalize(self) -> TableDefinition:
@@ -52,6 +69,13 @@ class TableDefinition(BaseModel):
             raise ValueError(f"Required fields must be declared: {sorted(unknown)}")
         if self.references.keys() - properties.keys():
             raise ValueError("Reference fields must be declared properties")
+        for name, spec in self.search_fields.items():
+            rule = properties.get(name)
+            field_type = rule.get("type") if isinstance(rule, dict) else None
+            if not name.strip() or field_type not in ("string", "integer", "boolean"):
+                raise ValueError(f"Search field '{name}' must be a declared string, integer or boolean")
+            if spec.sum_unit and field_type != "integer":
+                raise ValueError(f"Only integer fields can be summed: {name}")
         for field in self.references:
             rule = properties[field]
             field_type = rule.get("type") if isinstance(rule, dict) else None
@@ -71,6 +95,13 @@ class TableDefinition(BaseModel):
                 if "$schema" in node and node["$schema"] != Draft202012Validator.META_SCHEMA["$id"]:
                     raise ValueError("Table definitions use JSON Schema Draft 2020-12")
             pending.extend(resource.subresources())
+        for state, predicate in self.search_evidence.items():
+            for field, value in predicate.items():
+                if field not in properties or not Draft202012Validator(properties[field]).is_valid(value):
+                    raise ValueError(f"Evidence for {state} must use valid values for declared properties: {field}")
+        for a, b in combinations(self.search_evidence.values(), 2):
+            if all(Draft202012Validator({"const": a[k]}).is_valid(b[k]) for k in a.keys() & b.keys()):
+                raise ValueError("Search evidence predicates for different action states must be disjoint")
         schema["required"] = sorted(schema["required"])
         json.dumps(schema, allow_nan=False)
         self.data_schema = schema
@@ -86,6 +117,10 @@ class TableDefinition(BaseModel):
         return (
             json.dumps(previous.data_schema, sort_keys=True) == json.dumps(restricted, sort_keys=True)
             and {key: value for key, value in self.references.items() if key in fields} == previous.references
+            and all(self.search_fields.get(key) == value for key, value in previous.search_fields.items())
+            and Draft202012Validator({"const": previous.search_evidence}).is_valid({
+                key: self.search_evidence[key] for key in previous.search_evidence.keys() & self.search_evidence.keys()
+            })
         )
 
     def validate_data(self, data: dict[str, Any]) -> None:

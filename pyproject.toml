@@ -4,13 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "continuum"
-version = "0.1.0"
+version = "0.1.0rc3"
 description = "Local-first bi-temporal personal event engine and ComfyUI-inspired DAG review core"
 requires-python = ">=3.11"
 dependencies = [
     "filelock>=3.18.0",
     "jsonschema[format-nongpl]>=4.18.0",
     "pydantic>=2.7.0",
+    "tzdata; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]
@@ -41,11 +42,15 @@ dev = [
     "pytest>=8.0.0",
 ]
 
+[tool.setuptools]
+include-package-data = false
+
 [tool.setuptools.packages.find]
 include = ["continuum*"]
+namespaces = false
 
 [tool.setuptools.package-data]
-"continuum.api" = ["static/admin/index.html", "static/admin/assets/*", "static/sdk/*"]
+"continuum.api" = ["static/*.html", "static/admin/*.html", "static/admin/assets/*.js", "static/admin/assets/*.css", "static/sdk/*.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,10 +1,10 @@
-import { ContinuumClient, ContinuumError } from "/sdk/continuum.js";
+import { ContinuumClient, ContinuumError, recordJson } from "/sdk/continuum.js";
 
 const $ = (id) => document.getElementById(id);
 const sdk = new ContinuumClient({
   baseUrl: window.location.origin,
   authMode: "admin",
-  jsonCodec: { parse: parseJson, stringify: jsonText },
+  jsonCodec: recordJson,
 });
 const dateOnlyFmt = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" });
 const timeOnlyFmt = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
@@ -34,7 +34,7 @@ const selectedRecordIds = new Map();
 let activeInspectedId = "";
 let activeAuthTab = "overview";
 let authCache = { passkeys: [], browserSessions: [], oauthSessions: [], events: [], mcpAudit: [], backups: [], status: null };
-let semanticTestState = { query: "", domain: "", response: null, elapsedMs: null, error: "" };
+let semanticTestState = { query: "", domain: "", response: null, elapsedMs: null, error: "", requestId: 0 };
 let dialogBusy = false;
 let dialogObjectUrls = [];
 let unsubscribeRealtime;
@@ -230,22 +230,7 @@ function showToast(message) {
 
 /* ---------------- HTTP Client (HttpOnly Cookie + CSRF) ---------------- */
 
-function parseJson(text) {
-  return JSON.parse(text, (_, value, context) => {
-    if (typeof value === "number" && !Number.isSafeInteger(value) && /^-?\d+$/.test(context?.source ?? "")) {
-      return BigInt(context.source);
-    }
-    return value;
-  });
-}
-
-function jsonText(value, indent) {
-  return JSON.stringify(value, (_, item) => {
-    if (typeof item !== "bigint") return item;
-    if (!JSON.rawJSON) throw new Error("当前浏览器不支持精确写入大整数。");
-    return JSON.rawJSON(String(item));
-  }, indent);
-}
+const { parse: parseJson, stringify: jsonText } = recordJson;
 
 function sendJson(path, { body, ...init } = {}) {
   const headers = typeof body === "string" ? { "Content-Type": "application/json" } : undefined;
@@ -1649,6 +1634,7 @@ async function openAuthPage(tab = activeAuthTab) {
     passkeys: "Passkeys (WebAuthn)",
     mcp: "MCP 接入与权限",
     semantic: "语义检索与索引",
+    "search-models": "检索模型",
     sessions: "活跃会话与设备",
     events: "安全审计日志",
     backups: "备份与恢复",
@@ -1734,6 +1720,8 @@ function renderAuthTab() {
     rebuildBtn.disabled = !ready;
     actions.append(fillBtn, rebuildBtn);
     renderSemanticTab(host);
+  } else if (activeAuthTab === "search-models") {
+    renderSearchModelsTab(host);
   } else if (activeAuthTab === "sessions") {
     actions.append(btn("吊销其他全部会话", "btn btn-danger-outline", confirmRevokeAllSessions));
     renderSessionsTab(host);
@@ -1770,6 +1758,166 @@ async function runEmbeddingReindex(force, triggerBtn) {
       triggerBtn.disabled = !authCache.status?.embedding?.embedder_ready;
     }
   }
+}
+
+function renderSearchModelsTab(host) {
+  const current = session;
+  const card = el("section", "", "table-card-block");
+  const header = el("div", "", "table-card-head");
+  const active = el("span", "正在获取模型…", "help-block");
+  header.append(el("h2", "检索模型", "table-card-title"), active);
+  const body = el("div", "", "semantic-card-body");
+  function selector(id, label) {
+    const field = el("div", "", "form-field");
+    const title = el("label", label);
+    const wrap = el("div", "", "select-wrap");
+    const input = el("select");
+    input.id = id;
+    title.htmlFor = id;
+    wrap.append(input, buildSelectChevron());
+    field.append(title, wrap);
+    return { field, input };
+  }
+  const { field: modelField, input: select } = selector("search-model-choice", "已安装模型");
+  const device = selector("search-model-device", "推理设备");
+  device.input.append(new Option("自动检测 · GPU 优先", "auto"), new Option("CPU", "cpu"), new Option("GPU", "gpu"));
+  const hardware = el("p", "", "help-block");
+  const activate = btn("应用模型与设备", "btn", () => submit(
+    "search/models/active", "PUT", { model_id: select.value, device: device.input.value },
+  ));
+  activate.disabled = true;
+  const modelStatus = el("p", "", "help-block");
+  modelStatus.setAttribute("role", "status");
+
+  const download = el("form", "", "pb-form");
+  const catalog = selector("search-model-catalog", "下载模型");
+  const sourceField = el("div", "", "form-field");
+  const source = el("input");
+  source.id = "search-model-url";
+  source.type = "url";
+  source.required = true;
+  source.placeholder = "https://huggingface.co/…/resolve/main/…gguf";
+  const sourceLabel = el("label", "魔搭或 Hugging Face 公开 GGUF 链接");
+  sourceLabel.htmlFor = source.id;
+  sourceField.append(sourceLabel, source);
+  const fetchButton = el("button", "下载权重", "btn btn-outline");
+  fetchButton.type = "submit";
+  fetchButton.disabled = true;
+  const downloadStatus = el("p", "粘贴任一分片的链接即可自动下载整套权重。", "help-block");
+  downloadStatus.setAttribute("role", "status");
+  const cancel = btn("取消下载", "btn btn-outline", () => submit("search/models/download", "DELETE", {}));
+  cancel.type = "button";
+  cancel.hidden = true;
+  download.append(catalog.field, sourceField, fetchButton, cancel, downloadStatus);
+  const error = el("p", "", "form-error");
+  error.setAttribute("role", "alert");
+  body.append(modelField, device.field, hardware, activate, modelStatus, download, error);
+  card.append(header, body);
+  const wrapper = el("div", "", "settings-wrapper");
+  wrapper.append(card);
+  host.replaceChildren(wrapper);
+
+  let state;
+  let timer;
+  let submitting = false;
+  const visible = () => current === session && card.isConnected && !$("auth-page").hidden;
+  const size = (bytes) => bytes >= 1024 ** 3
+    ? (bytes / 1024 ** 3).toFixed(2) + " GiB"
+    : (bytes / 1024 ** 2).toFixed(1) + " MiB";
+  function syncButtons() {
+    const loading = submitting || state?.activation?.status === "loading";
+    const external = state?.models.find(model => model.id === select.value)?.external;
+    const fetching = state?.download?.status === "downloading";
+    if (external) device.input.value = "auto";
+    select.disabled = !state || loading;
+    device.input.disabled = !state || loading || !!external;
+    device.input.options[2].disabled = !state?.gpu_devices.length;
+    activate.disabled = !state || loading || !select.value || (!state.runtime && !external)
+      || (select.value === state.active && device.input.value === state.device && !state.fallback);
+    source.disabled = submitting || fetching || !!catalog.input.value;
+    sourceField.hidden = !!catalog.input.value;
+    catalog.input.disabled = !state || submitting || fetching;
+    fetchButton.disabled = !state || submitting || fetching;
+    cancel.hidden = !fetching;
+    cancel.disabled = submitting || !fetching;
+  }
+  function render(result) {
+    if (!visible()) return;
+    clearTimeout(timer);
+    const modelsChanged = JSON.stringify(state?.models) !== JSON.stringify(result.models);
+    if (!state) {
+      device.input.value = result.activation?.status === "loading" ? result.activation.device : result.device;
+      catalog.input.replaceChildren(...result.catalog.map(item =>
+        new Option(item.name + " · " + size(item.bytes) + " · 魔搭", item.url)), new Option("自定义链接", ""));
+    }
+    const downloaded = result.download?.status === "ready" &&
+      (state?.download?.status === "downloading" || (state && state.download?.id !== result.download.id));
+    state = result;
+    const { activation, download: job, models } = state;
+    const selected = downloaded ? job.id : select.value || (activation?.status === "loading" ? activation.id : state.active);
+    if (modelsChanged) {
+      select.replaceChildren(new Option("选择模型", ""), ...models.map((model) =>
+        new Option(model.name + (model.bytes ? " · " + size(model.bytes) : ""), model.id),
+      ));
+    }
+    if (modelsChanged || downloaded) {
+      select.value = models.some((model) => model.id === selected) ? selected : "";
+    }
+    const activeName = models.find((model) => model.id === state.active)?.name;
+    const currentDevice = state.active_device?.toUpperCase() || (state.active_runtime === "external" ? "外部服务" : "按需加载");
+    active.textContent = activeName ? "当前启用 · " + activeName + " · " + currentDevice : "当前使用关键词查询";
+    hardware.textContent = state.gpu_devices.length ? "可用 GPU · " + state.gpu_devices.join("、") :
+      "本地运行器未检测到可用 GPU，自动模式会使用 CPU。";
+    const layers = state.offloaded_layers ? " · " + state.offloaded_layers + " 层已加载到 GPU" : "";
+    modelStatus.textContent = activation?.status === "loading" ? "正在加载并验证模型。关键词查询仍可使用。"
+      : activation?.status === "failed" ? activation.error
+      : state.fallback ? state.fallback
+      : state.active_runtime === "external" && select.value === "configured" ? "设备由外部推理服务管理。"
+      : !state.runtime ? "激活本地 GGUF 需要安装 llama-server 或 llama-cpp-python。"
+      : "本地运行器 · " + (state.active_runtime === "external" ? state.runtime : state.active_runtime || state.runtime) + layers;
+    downloadStatus.textContent = job?.status === "ready" ? (job.verified ? "SHA-256 校验通过。" : "") + "权重已下载，可以在已安装模型中启用。"
+      : job?.status === "failed" ? job.error
+      : job?.status === "cancelled" ? "下载已取消。"
+      : job?.status === "downloading" ? (job.file || "正在连接模型来源…") + (job.total
+        ? " · " + job.part + "/" + job.parts + " · " + Math.floor(100 * job.received / job.total) + "% · " + size(job.received) + " / " + size(job.total) : "")
+      : "权重按需下载到本机模型库。自定义分片模型可粘贴任一分片链接。";
+    syncButtons();
+    if (activation?.status === "loading" || job?.status === "downloading") timer = setTimeout(refresh, 1200);
+  }
+  async function refresh() {
+    if (!visible()) return;
+    try {
+      const previous = state;
+      const result = await api("search/models");
+      if (!submitting && previous === state) render(result);
+    } catch (err) {
+      showError(error, err);
+    }
+  }
+  async function submit(path, method, data) {
+    if (submitting) return;
+    clearTimeout(timer);
+    submitting = true;
+    syncButtons();
+    error.textContent = "";
+    try {
+      render(await api(path, { method, body: JSON.stringify(data) }));
+    } catch (err) {
+      showError(error, err);
+      refresh();
+    } finally {
+      submitting = false;
+      syncButtons();
+    }
+  }
+  select.addEventListener("change", syncButtons);
+  device.input.addEventListener("change", syncButtons);
+  catalog.input.addEventListener("change", syncButtons);
+  download.addEventListener("submit", (event) => {
+    event.preventDefault();
+    submit("search/models/download", "POST", { url: catalog.input.value || source.value.trim() });
+  });
+  refresh();
 }
 
 function renderSemanticTab(host) {
@@ -1814,7 +1962,7 @@ function renderSemanticTab(host) {
   engVal.append(
     el("span", emb.embedder_model || "仅词法检索", "mono"),
     emb.embedder_ready
-      ? el("span", emb.reranker_ready ? "ONNX + Reranker" : "ONNX CPU", "label label-success")
+      ? el("span", emb.reranker_ready ? "ONNX + Reranker" : "ONNX", "label label-success")
       : el("span", "词法模式", "label label-muted"),
   );
   engTile.append(el("div", "本地语义引擎", "readonly-tile-label"), engVal);
@@ -1837,8 +1985,8 @@ function renderSemanticTab(host) {
   const sHead = el("div", "", "table-card-head");
   const sTitle = el("div");
   sTitle.append(
-    el("div", "语义召回实测（Bi-Encoder + Cross-Encoder）", "table-card-title"),
-    el("div", "直接测试与 MCP search 相同的混合语义检索管道——即使查询词与原文完全不重合，也能按语义相关性召回。", "table-card-desc"),
+    el("div", "语义召回实测", "table-card-title"),
+    el("div", "按事件日期和来源记录的状态查找，再按主题相关性排序。", "table-card-desc"),
   );
   const sModeBadge = el(
     "span",
@@ -1902,8 +2050,23 @@ function renderSemanticTab(host) {
     sModeBadge.textContent = resp.mode + " · " + semanticTestState.elapsedMs + " ms · 命中 " + resp.count + " 条";
     sModeBadge.className = "label " + (resp.mode === "hybrid" ? "label-success" : "label-muted");
 
+    const plan = resp.search_plan;
+    const stateLabel = { planned: "已安排", completed: "已完成", cancelled: "已取消" }[plan?.evidence];
+    const scope = [];
+    if (plan?.start || plan?.end) {
+      const localDate = (iso) => dateOnlyFmt.format(new Date(iso)).replaceAll("/", "-");
+      const range = plan.start && plan.end ? localDate(plan.start) + " 至 " + localDate(plan.end)
+        : plan.start ? localDate(plan.start) + " 起" : "截至 " + localDate(plan.end);
+      scope.push(range + "（" + plan.timezone + "）");
+    }
+    if (plan?.unresolved_time) scope.push("这句中的日期未能用于限定事件发生时间");
+    if (stateLabel) scope.push("记录状态 · " + stateLabel);
+    if (scope.length) resultsHost.append(el("p", scope.join("　"), "help-block"));
     if (!resp.results || !resp.results.length) {
-      resultsHost.append(el("div", "未召回相关记录。可尝试更换表述或检查上方向量覆盖率。", "placeholder-section"));
+      const message = stateLabel
+        ? "在当前范围内，没有找到来源标明「" + stateLabel + "」的相关记录。"
+        : "在当前范围内没有找到相关记录。";
+      resultsHost.append(el("div", message, "placeholder-section"));
       return;
     }
     const scroll = el("div", "", "table-card-scroll");
@@ -1919,11 +2082,11 @@ function renderSemanticTab(host) {
         openRecords(rec.domain);
       });
       const scoreTd = el("td", "", "min-width");
-      const scoreNum = typeof rec.score === "number" ? rec.score : 0;
+      const scoreNum = rec.score;
       scoreTd.append(
         el(
           "span",
-          scoreNum.toFixed(3),
+          typeof scoreNum === "number" ? scoreNum.toFixed(3) : "—",
           "label " + (scoreNum >= 0.5 ? "label-success" : scoreNum >= 0.1 ? "label-info" : "label-muted"),
         ),
       );
@@ -1956,26 +2119,35 @@ function renderSemanticTab(host) {
   async function executeSemanticTest() {
     const q = qIn.value.trim();
     if (!q) return;
+    const requestId = ++semanticTestState.requestId;
     semanticTestState.query = q;
     semanticTestState.domain = dSel.value;
+    semanticTestState.response = null;
+    resultsHost.replaceChildren();
+    sModeBadge.textContent = "检索中";
     semanticTestState.error = "";
     errEl.textContent = "";
     runBtn.disabled = true;
     runBtn.textContent = "检索中...";
     const t0 = performance.now();
     try {
-      const body = { query: q, top_k: 6 };
+      const body = { query: q, top_k: 6, timezone: dateOnlyFmt.resolvedOptions().timeZone };
       if (dSel.value) body.domains = [dSel.value];
       const res = await withSession((init) => sdk.search(body, init));
+      if (requestId !== semanticTestState.requestId) return;
       semanticTestState.response = res;
       semanticTestState.elapsedMs = Math.round(performance.now() - t0);
       renderResults();
     } catch (err) {
+      if (requestId !== semanticTestState.requestId) return;
+      sModeBadge.textContent = "检索失败";
       semanticTestState.error = err.message || String(err);
       errEl.textContent = semanticTestState.error;
     } finally {
-      runBtn.disabled = false;
-      runBtn.textContent = "测试语义召回";
+      if (requestId === semanticTestState.requestId) {
+        runBtn.disabled = false;
+        runBtn.textContent = "测试语义召回";
+      }
     }
   }
 
@@ -2002,8 +2174,8 @@ function renderSemanticTab(host) {
 
   const detBody = el("div", "", "semantic-card-body");
   const rows = [
-    ["Bi-Encoder 模型", emb.embedder_model ? el("span", emb.embedder_model + " (512d ONNX CPU)", "label label-id") : "未检测到或已关闭"],
-    ["Cross-Encoder 重排", emb.reranker_model ? el("span", emb.reranker_model + " (ONNX CPU)", "label label-id") : "未启用"],
+    ["Bi-Encoder 模型", emb.embedder_model ? el("span", emb.embedder_model + " · " + (emb.embedder_provider || "按需加载"), "label label-id") : "未检测到或已关闭"],
+    ["Cross-Encoder 重排", emb.reranker_model ? el("span", emb.reranker_model + " · " + (emb.reranker_provider || "按需加载"), "label label-id") : "未启用"],
     ["异步队列统计", "待处理 " + emb.pending_jobs + " · 已完成 " + emb.done_jobs + " · 失败 " + emb.failed_jobs],
     ["最近后台运行", emb.last_run_at ? formatFullDate(emb.last_run_at) + "（本轮索引 " + emb.last_indexed_count + " 条，累计 " + emb.total_indexed + " 条）" : "等待首次写入唤醒"],
   ];

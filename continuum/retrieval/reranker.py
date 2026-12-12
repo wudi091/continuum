@@ -8,10 +8,11 @@ from typing import Sequence
 import numpy as np
 
 from continuum.config import default_cpu_threads
+from continuum.inference.devices import onnx_session
 
 
 class LocalONNXReranker:
-    """Pure-CPU quantized Cross-Encoder reranker (BAAI/bge-reranker-base, ~266 MB on disk)."""
+    """Quantized Cross-Encoder reranker (BAAI/bge-reranker-base)."""
 
     def __init__(self, model_dir: Path | str, *, max_length: int = 256, num_threads: int | None = None) -> None:
         self.model_dir = Path(model_dir)
@@ -22,21 +23,14 @@ class LocalONNXReranker:
                 f"Expected model.onnx and tokenizer.json inside {self.model_dir}"
             )
 
-        import onnxruntime as ort
         from tokenizers import Tokenizer
 
         self.tokenizer = Tokenizer.from_file(str(tok_file))
         self.tokenizer.enable_truncation(max_length=max_length)
         self.tokenizer.enable_padding(pad_id=1, pad_token="<pad>")  # XLM-R pad token id=1
 
-        opts = ort.SessionOptions()
-        opts.intra_op_num_threads = num_threads if num_threads is not None else default_cpu_threads()
-        opts.inter_op_num_threads = 1
-        self.session = ort.InferenceSession(
-            str(model_file),
-            sess_options=opts,
-            providers=["CPUExecutionProvider"],
-        )
+        self.session = onnx_session(model_file, num_threads or default_cpu_threads())
+        self.provider = self.session.get_providers()[0]
         self._input_names = {inp.name for inp in self.session.get_inputs()}
         self._lock = threading.Lock()
 

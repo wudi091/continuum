@@ -462,6 +462,44 @@ def test_model_manager_strict_ram_budget_and_lru() -> None:
     assert mm.stats.loaded_ids == ["m1", "m3"]
 
 
+def test_keyword_projection_survives_upgrade_and_paginates_before_decoding(tmp_path, monkeypatch):
+    vault = VaultStore(tmp_path / "vault")
+    vault.commit_batch([
+        EventRecord(event_id=str(i), domain="notes", event_type="entry", source_id="bench",
+                    event_time_start=_utc(2026, 1, 1), event_time_end=_utc(2026, 1, 1),
+                    text_summary="进度 30%_A", tags=["Été", "项目"], payload={"name": "北京"})
+        for i in range(4)
+    ])
+    path = tmp_path / "index.db"
+    index = SQLiteReadIndex(path)
+    try:
+        index.sync_from_vault(vault)
+        index._conn.execute("DROP TRIGGER IF EXISTS events_fts_insert")
+        index._conn.execute("DROP TRIGGER IF EXISTS events_fts_delete")
+        index._conn.execute("ALTER TABLE events_idx DROP COLUMN search_text")
+    finally:
+        index.close()
+    index = SQLiteReadIndex(path)
+    try:
+        decoded = []
+        decode = index._row_to_event
+
+        def track(row):
+            decoded.append(row["event_id"])
+            return decode(row)
+
+        monkeypatch.setattr(index, "_row_to_event", track)
+        rows, total, _ = index.query_records(q="30%_a", sort="entity_id", offset=2, limit=1)
+        assert total == 4 and decoded == [rows[0].event_id] == ["2"]
+        assert index.query_records(q="30%_b")[1] == 0
+        assert index.query_records(q="été 项目", tags=["项目"])[1] == 4
+        assert index.query_records(q="北京", limit=0)[:2] == ([], 4)
+        index.rebuild_from_vault(vault)
+        assert index.query_records(q="进度")[1] == 4
+    finally:
+        index.close()
+
+
 def test_scale_10k_events_rebuild_and_query_latency(tmp_path: Path) -> None:
     vault = VaultStore(tmp_path / "vault")
     base = _utc(2025, 1, 1, 0)

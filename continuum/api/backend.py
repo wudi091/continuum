@@ -12,7 +12,7 @@ import sqlite3
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from functools import wraps
@@ -29,6 +29,8 @@ from filelock import Timeout
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
+from continuum.api.aggregation import AggregateRequest, aggregate
+from continuum.api.report_query import ReportSource, search_report
 from continuum.api.auth_routes import _request_origin_and_rp, _request_public_url, register_auth_routes
 from continuum.api.mcp_routes import register_mcp_routes
 from continuum.api.backup import (
@@ -62,10 +64,22 @@ from continuum.domain.models import (
     StorageMode,
     TimePrecision,
 )
-from continuum.domain.table_schema import InstallationConflict, InvalidRecord, RecordConflict, TableDefinition
+from continuum.domain.table_schema import EvidenceState, InstallationConflict, InvalidRecord, RecordConflict, TableDefinition
 from continuum.index.sqlite_index import SQLiteReadIndex
+from continuum.inference.devices import Device
 from continuum.mcp_server.gateway import ALL_MCP_TOOL_NAMES, ContinuumMCPGateway
 from continuum.records import RecordWriter
+from continuum.retrieval.intent_reader import SearchIntentReader, SearchModel
+from continuum.retrieval.record_search import lookup_records
+from continuum.retrieval.report_intent import expand_followup, report_dimension
+from continuum.retrieval.calendar import search_bound, search_timezone
+from continuum.retrieval.opengym_evidence import opengym_evidence_fields
+from continuum.retrieval.search_models import SearchModelError, SearchModels
+from continuum.retrieval.source_evidence import EvidenceMode, EvidenceSource, SourceEvidenceReader, recap, select_subjects, verdict
+from continuum.retrieval.structured_evidence import EvidenceField, field_citations, plan_field_query
+from continuum.retrieval.structured_query import execute_structured_query
+from continuum.retrieval.structured_runtime import PlanningUnavailable, StructuredPlanner
+from continuum.retrieval.table_fields import table_fields
 from continuum.vault.store import VaultStore, classify_media_kind
 from continuum.worker.runner import AsyncJobWorker
 
@@ -188,6 +202,10 @@ class CreateRecordRequest(BaseModel):
     kind: str = Field(min_length=1, max_length=64)
     role: RecordRole = RecordRole.FACT
     entity_id: str | None = None
+    local_id: str | None = Field(
+        default=None, min_length=1, max_length=256,
+        description="Stable source key scoped to domain and kind. Use the returned entity_id for references and edits.",
+    )
     occurred_at: str | None = None
     occurred_end: str | None = None
     time_precision: TimePrecision = TimePrecision.SECOND
@@ -241,13 +259,42 @@ class KVPutRequest(BaseModel):
 
 class SearchRequest(BaseModel):
     query: str = Field(min_length=1, max_length=500)
-    start: str = "1970-01-01"
-    end: str = "2100-12-31"
+    previous_query: str | None = Field(default=None, max_length=500, description="Previous report question for a short follow-up")
+    report_sources: dict[str, ReportSource] = Field(default_factory=dict, max_length=13,
+        description="Metric choices for the report, inherited only by follow-ups when previous_query is present.")
+    kind: str | None = Field(default=None, min_length=1, max_length=64)
+    start: str | None = None
+    end: str | None = None
+    timezone: str = Field(default="UTC", description="IANA timezone for calendar phrases and local timestamps")
+    evidence: EvidenceState | Literal["any"] | None = Field(
+        default=None, description="Required source-declared action state. Omit to infer, or use any for topic search."
+    )
     domains: list[str] | None = None
     roles: list[str] | None = None  # Defaults to ["fact", "entity"] (excludes "catalog" noise)
     top_k: int = Field(default=10, ge=1, le=50)
     version: int | None = Field(default=None, ge=1)
     lexical_only: bool = False
+
+
+class EvidenceSearchRequest(BaseModel):
+    query: str = Field(min_length=1, max_length=500)
+    mode: EvidenceMode = "answer"
+    group_by: str | None = Field(default=None, max_length=64, description="Visible data field identifying a shared subject")
+    start: str | None = None
+    end: str | None = None
+    timezone: str = "UTC"
+    domains: list[str] | None = None
+    roles: list[str] | None = None
+    version: int | None = Field(default=None, ge=1)
+
+
+class SearchModelDownloadRequest(BaseModel):
+    url: str = Field(min_length=1, max_length=2048)
+
+
+class SearchModelActivationRequest(BaseModel):
+    model_id: str = Field(min_length=1, max_length=1024)
+    device: Device = "auto"
 
 
 # ---------------- Runtime Container ----------------
@@ -267,6 +314,7 @@ class UnifiedBackendState:
         worker_poll_interval: float = 2.0,
         embedder: Any | None = None,
         reranker: Any | None = None,
+        search_model: SearchModel | None = None,
         max_blob_bytes: int = 50 * 1024 * 1024,
     ) -> None:
         self.data_root = data_root.expanduser().resolve()
@@ -291,6 +339,16 @@ class UnifiedBackendState:
         self._index_op_lock = threading.Lock()
         self._injected_retrieval = embedder is not None or reranker is not None
         self._retrieval_initialized = self._injected_retrieval
+        def configured_search_reader() -> SearchIntentReader | None:
+            if os.environ.get("CONTINUUM_SEARCH_ENDPOINT", "").strip() or (
+                enable_semantic_search and not self._injected_retrieval
+            ):
+                return SearchIntentReader.discover(self.models_dir)
+            return None
+
+        self.search_models = SearchModels(
+            self.models_dir, self.data_root / "search-model.txt", configured_search_reader, search_model,
+        )
         self._embedder: Any | None = embedder
         self._reranker: Any | None = reranker
 
@@ -395,7 +453,7 @@ class UnifiedBackendState:
             if stats.processed > 0:
                 indexed += worker.last_indexed_count
             # Catch up any active records that predate job enqueueing (e.g. startup/rebuild)
-            if self.index.get_embedding_stats()["missing_count"] > 0:
+            if stats.processed < 200 and self.index.has_embedding_work():
                 indexed += self.index.index_embeddings(embedder)
             self._worker_last_run_at = to_iso(utcnow())
             self._worker_last_indexed_count = indexed
@@ -406,8 +464,7 @@ class UnifiedBackendState:
     def _embedding_worker_loop(self) -> None:
         while not self._worker_stop.is_set():
             try:
-                st = self.index.get_embedding_stats()
-                if st["pending_jobs"] > 0 or st["missing_count"] > 0:
+                if self.index.has_embedding_work():
                     self._drain_embeddings_once()
             except Exception as exc:
                 self._worker_last_error = str(exc)
@@ -456,6 +513,8 @@ class UnifiedBackendState:
             "reranker_ready": self.has_reranker_engine(),
             "embedder_model": "bge-small-zh-v1.5" if self.has_embedding_engine() else None,
             "reranker_model": "bge-reranker-base" if self.has_reranker_engine() else None,
+            "embedder_provider": getattr(self._embedder, "provider", None),
+            "reranker_provider": getattr(self._reranker, "provider", None),
             "worker_running": bool(self._worker_thread is not None and self._worker_thread.is_alive()),
             "last_run_at": self._worker_last_run_at,
             "last_indexed_count": self._worker_last_indexed_count,
@@ -463,8 +522,17 @@ class UnifiedBackendState:
             "last_error": self._worker_last_error,
         }
 
+    @property
+    def intent_reader(self) -> SearchIntentReader | None:
+        return self.search_models.reader
+
+    @intent_reader.setter
+    def intent_reader(self, reader: SearchIntentReader | None) -> None:
+        self.search_models.reader = reader
+
     def close(self) -> None:
         self.stop_background_worker()
+        self.search_models.close()
         if not self._injected_retrieval:
             if self._embedder is not None and hasattr(self._embedder, "close"):
                 self._embedder.close()
@@ -591,8 +659,18 @@ def create_backend_app(
     worker_poll_interval: float = 2.0,
     embedder: Any | None = None,
     reranker: Any | None = None,
+    search_model: SearchModel | None = None,
+    evidence_model: SearchModel | None = None,
+    evidence_fields: Mapping[str, EvidenceField] | None = None,
+    structured_prewarm: bool = False,
+    structured_timeout: float | None = None,
+    structured_record_limit: int = 2048,
     max_blob_bytes: int = 50 * 1024 * 1024,
 ) -> FastAPI:
+    if structured_timeout is None:
+        structured_timeout = 18.0 if evidence_fields else 90.0
+    if not 0 < structured_timeout < float("inf") or structured_record_limit < 1:
+        raise ValueError("Structured search needs a positive timeout and record limit")
     root_path = Path(data_root) if data_root is not None else default_data_dir()
     m_path = Path(models_dir) if models_dir is not None else default_models_dir()
 
@@ -605,16 +683,46 @@ def create_backend_app(
         worker_poll_interval=worker_poll_interval,
         embedder=embedder,
         reranker=reranker,
+        search_model=search_model,
         max_blob_bytes=max_blob_bytes,
     )
+    field_catalogue = dict(evidence_fields or {})
+    evidence_reader = SourceEvidenceReader(evidence_model) if evidence_model is not None else None
+
+    def search_fields(domains: list[str] | None, kind: str | None = None) -> dict[str, EvidenceField]:
+        native = {key: spec for key, spec in field_catalogue.items()
+                  if (domains is None or spec.domain in domains) and (kind is None or spec.kind == kind)}
+        # Load only the requested contracts, including newly installed and restored schemas.
+        if domains and (evidence_reader or state.intent_reader):
+            tables = state.index.list_table_schemas(domains, kind=kind, searchable_only=True)
+            return table_fields(tables) | native
+        return native
+
+    def complete_search_json(messages, schema, *, max_tokens):
+        reader = evidence_reader or state.intent_reader
+        return reader.complete_json(messages, schema, max_tokens=max_tokens) if reader else None
+
+    planner = StructuredPlanner(complete_search_json, structured_timeout, state.get_retrieval_models)
+
+    def mcp_search_reader() -> SearchIntentReader | None:
+        reader = state.intent_reader
+        if isinstance(reader, SearchIntentReader):
+            return planner.bounded_reader(reader, lambda _reason: None)
+        return reader
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         state.start_background_worker()
         try:
+            restored = state.search_models.restore(planner)
+            if not restored and structured_prewarm and field_catalogue and (evidence_reader or state.intent_reader):
+                planner.prewarm(field_catalogue)
+            elif not restored and structured_prewarm and state.intent_reader and state.intent_reader.file_name:
+                planner.prewarm_reader(state.intent_reader)
             yield
         finally:
-            state.close()
+            await run_in_threadpool(planner.close)
+            await run_in_threadpool(state.close)
 
     app = FastAPI(
         title="Continuum Unified Personal Backend",
@@ -674,9 +782,8 @@ def create_backend_app(
             },
         )
 
-    @app.get("/", include_in_schema=False)
-    def admin_console() -> FileResponse:
-        return FileResponse(admin_dir / "index.html", headers={
+    def console_page(filename: str) -> FileResponse:
+        return FileResponse(admin_dir / filename, headers={
             "Cache-Control": "no-store",
             "Content-Security-Policy": (
                 "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; "
@@ -685,6 +792,14 @@ def create_backend_app(
             "Referrer-Policy": "no-referrer",
             "X-Content-Type-Options": "nosniff",
         })
+
+    @app.get("/", include_in_schema=False)
+    def admin_console() -> FileResponse:
+        return console_page("index.html")
+
+    @app.get("/search", include_in_schema=False)
+    def archive_search() -> FileResponse:
+        return console_page("search.html")
 
     @app.get("/admin", include_in_schema=False)
     @app.get("/admin/", include_in_schema=False)
@@ -890,6 +1005,7 @@ def create_backend_app(
         state,
         get_current_app=get_current_app,
         serialize_record=_serialize_record,
+        search_reader=mcp_search_reader,
     )
 
     def serialized_write(*, recover_index: bool = True) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
@@ -949,18 +1065,55 @@ def create_backend_app(
     @app.get("/v1/status")
     def get_status(client: AppClientRecord = Depends(get_current_app)) -> dict[str, Any]:
         manifest = state.vault.read_manifest()
-        jobs = state.index.list_jobs()
         emb_status = state.get_embedding_status()
+        native_available = bool(search_fields(client.allowed_domains))
+        search_status = planner.status()
+        if search_status != "warming" and not (evidence_reader or state.intent_reader):
+            search_status = "unavailable"
         return {
             "active_version": state.index.get_active_version(),
             "vault_batches": len(manifest.batches),
             "assets_total": len(state.index.list_assets()),
-            "pending_jobs": sum(1 for j in jobs if j.status in ("pending", "running")),
+            "pending_jobs": state.index.pending_job_count(),
             "semantic_search_ready": emb_status["embedder_ready"],
             "reranker_ready": emb_status["reranker_ready"],
+            "structured_search": search_status if native_available else "disabled",
             "embedding": emb_status,
             "caller": client.model_dump(mode="json"),
         }
+
+    @app.get("/v1/search/models")
+    def list_search_models(_admin: AppClientRecord = Depends(require_admin)) -> dict[str, Any]:
+        return state.search_models.status()
+
+    @app.post("/v1/search/models/download", status_code=202)
+    def download_search_model(
+        req: SearchModelDownloadRequest, _admin: AppClientRecord = Depends(require_admin),
+    ) -> dict[str, Any]:
+        try:
+            started = state.search_models.download(req.url)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if not started:
+            raise HTTPException(status_code=409, detail="已有模型正在下载。")
+        return state.search_models.status()
+
+    @app.delete("/v1/search/models/download", status_code=202)
+    def cancel_model_download(_admin: AppClientRecord = Depends(require_admin)) -> dict[str, Any]:
+        state.search_models.cancel_download()
+        return state.search_models.status()
+
+    @app.put("/v1/search/models/active", status_code=202)
+    def activate_search_model(
+        req: SearchModelActivationRequest, _admin: AppClientRecord = Depends(require_admin),
+    ) -> dict[str, Any]:
+        try:
+            state.search_models.activate(req.model_id, planner, device=req.device)
+        except SearchModelError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except PlanningUnavailable as exc:
+            raise HTTPException(status_code=409, detail="模型正在准备，请稍后再试。") from exc
+        return state.search_models.status()
 
     @app.post("/v1/embeddings/reindex")
     async def reindex_embeddings(
@@ -1439,6 +1592,8 @@ def create_backend_app(
     ) -> dict[str, Any]:
         domain = _validate_identifier(req.domain, "domain")
         kind = _validate_identifier(req.kind, "kind")
+        if req.local_id is not None and (req.entity_id is not None or not req.local_id.strip()):
+            raise HTTPException(status_code=422, detail="Supply one nonblank local_id or entity_id")
         priv = (
             PrivacyLevel(req.privacy_level)
             if req.privacy_level is not None
@@ -1475,11 +1630,13 @@ def create_backend_app(
                 }
 
         assert_blob_references(client, req.evidence_refs)
-        entity_id = (
-            _validate_identifier(req.entity_id, "entity_id")
-            if req.entity_id
-            else f"rec_{uuid.uuid4().hex[:16]}"
-        )
+        if req.local_id is not None:
+            identity = json.dumps([domain, kind, req.local_id], ensure_ascii=False, separators=(",", ":"))
+            entity_id = "rec_" + hashlib.sha256(identity.encode()).hexdigest()[:48]
+        elif req.entity_id:
+            entity_id = _validate_identifier(req.entity_id, "entity_id")
+        else:
+            entity_id = f"rec_{uuid.uuid4().hex[:16]}"
         # Reject creating a duplicate active entity_id; if previously deleted, continue revision monotonically
         if state.index.get_record_by_entity(entity_id, max_privacy_level=PrivacyLevel.L0_LOCAL_ONLY) is not None:
             raise HTTPException(
@@ -1699,6 +1856,15 @@ def create_backend_app(
             limit=req.limit,
             offset=req.offset,
         )
+
+    @app.post("/v1/records/aggregate")
+    def aggregate_records(req: AggregateRequest, client: AppClientRecord = Depends(records_read)):
+        """Combine metrics by shared keys across authorized tables, using one archive snapshot."""
+        _resolve_read_domains(client, req.domains())
+        try:
+            return aggregate(state.index, req, client, _serialize_record)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @app.get("/v1/records/{entity_id}")
     def get_record(
@@ -2222,54 +2388,163 @@ def create_backend_app(
 
     # -------- 6. Unified Role-Filtered Search (Excludes `catalog` Noise by Default) --------
 
+    def search_structured_records(
+        req: SearchRequest, client: AppClientRecord, fields: dict[str, EvidenceField], roles: list[RecordRole], version: int,
+    ) -> dict[str, Any] | None:
+        started = time.perf_counter()
+        try:
+            zone = search_timezone(req.timezone)
+            start = search_bound(req.start, zone, upper=False)
+            end = search_bound(req.end, zone, upper=True)
+            if start and end and start > end:
+                raise ValueError("Invalid search time range")
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        reason = "unsupported"
+        try:
+            plan = planner.plan(req.query, fields, zone)
+        except PlanningUnavailable as exc:
+            reason = exc.reason
+            plan = None
+        if plan == "search":
+            return None
+
+        results: list[dict[str, Any]] = []
+        search_plan: dict[str, Any] = {"topic": req.query, "timezone": zone.key, "evidence": req.evidence}
+        structured: dict[str, Any] = {"operation": "unresolved", "reason": reason}
+        redacted_total = 0
+        if plan is not None:
+            windows = []
+            for lower, upper in plan.windows or ((None, None),):
+                lo = max((bound for bound in (lower, start) if bound is not None), default=None)
+                hi = min((bound for bound in (upper, end) if bound is not None), default=None)
+                if lo is None or hi is None or lo <= hi:
+                    windows.append((lo, hi))
+            search_plan["date_windows"] = [{"start": lo, "end": hi} for lo, hi in windows]
+            if not windows:
+                search_plan["date_expression"] = "日期条件没有交集"
+            paged_list = plan.order == "all" and not plan.filters and plan.measure is None
+            scan = not paged_list and (plan.order == "all" or bool(plan.filters))
+            read_limit = structured_record_limit if scan else req.top_k if paged_list else 1
+            events, available, _ = state.index.query_records(
+                domains=[plan.domain], event_type=plan.kind, roles=roles, archive_version=version,
+                max_privacy_level=client.max_privacy_level, time_windows=tuple(windows),
+                evidence=req.evidence if req.evidence not in (None, "any") else None,
+                sort="occurred_at" if plan.order == "earliest" else "-occurred_at",
+                limit=read_limit,
+            )
+            if scan and available > read_limit:
+                structured["reason"] = "range_too_large"
+            else:
+                projectors = [spec for spec in fields.values() if spec.project is not None
+                              and (spec.domain, spec.kind) == (plan.domain, plan.kind)]
+
+                def projection(row: Mapping[str, Any]) -> dict[str, Any]:
+                    return {key: value for spec in projectors for key, value in spec.project(row, spec).items()}
+
+                structured, results, redacted_total = execute_structured_query(
+                    plan, (_serialize_record(event, client) for event in events), req.top_k,
+                    project_record=projection if projectors else None,
+                )
+                if paged_list:
+                    structured["matched_records"] = available
+
+        structured["elapsed_ms"] = round((time.perf_counter() - started) * 1000)
+        state.index.record_audit(
+            caller=f"app:{client.app_id}", tool_name="http:search", archive_version=version,
+            max_privacy_level=client.max_privacy_level,
+            returned_ids=list(dict.fromkeys(row["entity_id"] for row in [*results, *structured.get("contributors", [])])),
+            redacted_count=redacted_total,
+        )
+        return {"archive_version": version, "privacy_floor": int(client.max_privacy_level),
+                "roles": [role.value for role in roles], "mode": "structured", "search_plan": search_plan,
+                "count": len(results), "results": results, "structured": structured}
+
     @app.post("/v1/search")
     def search_records(
         req: SearchRequest,
+        request: Request,
         client: AppClientRecord = Depends(search_access),
     ) -> dict[str, Any]:
         eff_domains = _resolve_read_domains(client, req.domains)
         eff_roles = _parse_roles(req.roles) if req.roles is not None else [RecordRole.FACT, RecordRole.ENTITY]
-        dt_start = _parse_iso_dt(req.start)
-        dt_end = _parse_iso_dt(req.end, end_of_day=True)
         target_ver = req.version if req.version is not None else state.index.get_active_version()
 
-        embedder, reranker = (None, None) if req.lexical_only else state.get_retrieval_models()
-        if embedder is not None:
-            mode = "hybrid"
-            hits = state.index.hybrid_search(
-                req.query,
-                dt_start,
-                dt_end,
-                embedder=embedder,
-                reranker=reranker,
-                domains=eff_domains,
-                roles=eff_roles,
-                archive_version=target_ver,
-                max_privacy_level=client.max_privacy_level,
-                top_k=req.top_k,
+        if not req.lexical_only and not req.kind and req.roles is None and req.evidence in (None, "any"):
+            question = req.query
+            if req.previous_query and (req.report_sources or report_dimension(req.previous_query)):
+                try:
+                    question = expand_followup(req.query, req.previous_query, search_timezone(req.timezone))
+                except ValueError as exc:
+                    raise HTTPException(status_code=422, detail=str(exc)) from exc
+            dimension = report_dimension(question, lambda: state.index.list_table_schemas(eff_domains))
+            if dimension:
+                sources = {} if req.previous_query and question == req.query else req.report_sources
+                req = req.model_copy(update={"query": question, "report_sources": sources})
+                check_scope(request, "records:read")
+                scopes = request.state.oauth_scopes
+                model = planner if evidence_reader or state.intent_reader else None
+                try:
+                    return search_report(state.index, client, _serialize_record, req, dimension, model, eff_domains,
+                                         target_ver, allow_saved=scopes is None or "kv" in scopes)
+                except ValueError as exc:
+                    raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        native_scope = False
+        fields = {} if req.lexical_only else search_fields(eff_domains, req.kind)
+        if fields:
+            field_domains = {spec.domain for spec in fields.values()}
+            search_domains = eff_domains
+            if req.domains is None and (search_domains is None or not field_domains.issuperset(search_domains)):
+                search_domains = state.index.list_visible_record_domains(
+                    archive_version=target_ver, max_privacy_level=client.max_privacy_level,
+                    domains=eff_domains, roles=eff_roles,
+                )
+            if search_domains and field_domains.issuperset(search_domains):
+                native_scope = True
+                scoped = {name: spec for name, spec in fields.items() if spec.domain in search_domains}
+                structured = search_structured_records(req, client, scoped, eff_roles, target_ver)
+                if structured is not None:
+                    return structured
+
+        # An ordinary-search decision already used the planning budget. Keep
+        # the fallback deterministic instead of starting a second model path.
+        lexical = req.lexical_only or native_scope
+        planner_state = planner.status()
+        fallback = planner_state if not lexical and planner_state in ("warming", "busy") else None
+        reader = None if lexical or fallback else state.intent_reader
+
+        def flag_fallback(reason: str) -> None:
+            nonlocal fallback
+            fallback = reason
+
+        def project_record(event: EventRecord) -> dict[str, Any]:
+            return ContinuumMCPGateway._sanitize_event_for_caller(event, client.max_privacy_level)[0]
+
+        def retrieval_models():
+            return (None, None) if fallback else state.get_retrieval_models()
+
+        match_quotes: dict[str, str] = {}
+        try:
+            if isinstance(reader, SearchIntentReader):
+                reader = planner.bounded_reader(reader, flag_fallback)
+            plan, (mode, matched, _) = lookup_records(
+                state.index, req.query, start=req.start, end=req.end, timezone_name=req.timezone,
+                evidence=req.evidence, reader=reader, project=project_record, kind=req.kind, prefer_literal=bool(fields),
+                get_models=None if lexical else retrieval_models,
+                domains=eff_domains, roles=eff_roles, archive_version=target_ver, match_quotes=match_quotes,
+                max_privacy_level=client.max_privacy_level, limit=req.top_k,
             )
-            matched = [(ev, round(score, 4)) for ev, score, _ in hits]
-        else:
-            mode = "lexical"
-            evs, _, _ = state.index.query_records(
-                start=dt_start,
-                end=dt_end,
-                domains=eff_domains,
-                roles=eff_roles,
-                q=req.query,
-                archive_version=target_ver,
-                max_privacy_level=client.max_privacy_level,
-                sort="-occurred_at",
-                limit=req.top_k,
-                offset=0,
-            )
-            matched = [(ev, 1.0) for ev in evs]
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
         results: list[dict[str, Any]] = []
         redacted_total = 0
         for ev, score in matched:
             obj, r_cnt = _serialize_record(ev, client)
             obj["score"] = score
+            if ev.event_id in match_quotes:
+                obj["match_quote"] = match_quotes[ev.event_id]
             results.append(obj)
             redacted_total += r_cnt
 
@@ -2286,9 +2561,88 @@ def create_backend_app(
             "privacy_floor": int(client.max_privacy_level),
             "roles": [r.value for r in eff_roles],
             "mode": mode,
+            "search_plan": plan.model_dump(mode="json"),
             "count": len(results),
             "results": results,
+            **({"search_fallback": fallback} if fallback else {}),
         }
+
+    if evidence_reader is not None:
+        @app.post("/v1/search/evidence")
+        def search_source_evidence(
+            req: EvidenceSearchRequest,
+            client: AppClientRecord = Depends(search_access),
+        ) -> dict[str, Any]:
+            domains = _resolve_read_domains(client, req.domains)
+            roles = _parse_roles(req.roles) if req.roles is not None else [RecordRole.FACT, RecordRole.ENTITY]
+            version = req.version if req.version is not None else state.index.get_active_version()
+            try:
+                zone = search_timezone(req.timezone)
+                lower = search_bound(req.start, zone, upper=False)
+                upper = search_bound(req.end, zone, upper=True)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            if lower and upper and lower > upper:
+                raise HTTPException(status_code=422, detail="Invalid evidence search time range")
+
+            try:
+                plan = None
+                if req.mode != "schedule" and domains:
+                    fields = search_fields(domains)
+                    if {spec.domain for spec in fields.values()}.issuperset(domains):
+                        plan = plan_field_query(req.query, fields, domains, zone, evidence_reader.complete_json)
+                records, _, _ = state.index.query_records(
+                    domains=[plan.field.domain] if plan else domains, roles=roles, archive_version=version,
+                    max_privacy_level=client.max_privacy_level, start=lower, end=upper, limit=-1,
+                    event_type=plan.field.kind if plan else None, time_windows=(plan.windows or None) if plan else None,
+                )
+                if plan is not None:
+                    count = len(records)
+                    citations = field_citations(plan, (_serialize_record(row, client)[0] for row in records),
+                                                group_by=req.group_by, question=req.query)
+                else:
+                    sources = []
+                    for record in records:
+                        view, _ = ContinuumMCPGateway._sanitize_event_for_caller(record, client.max_privacy_level)
+                        summary = view.get("text_summary", "")
+                        if not summary.strip():
+                            continue
+                        entity_id = view["entity_id"]
+                        group = view["payload"].get(req.group_by) if req.group_by else None
+                        subject = group if isinstance(group, str) and group.strip() else entity_id
+                        sources.append(EvidenceSource(record.event_id, entity_id, subject, view["source_id"],
+                                                      summary, record.event_time_start))
+                    candidates = select_subjects(req.query, sources)
+                    count = len(candidates)
+                    if count > 64:
+                        raise HTTPException(status_code=422, detail="Narrow the evidence search to at most 64 source excerpts")
+                    citations = evidence_reader.read(req.query, candidates, mode=req.mode, zone=zone)
+            except (ValueError, RuntimeError, OSError) as exc:
+                raise HTTPException(status_code=503, detail="Source evidence inference unavailable") from exc
+
+            if plan is not None and req.mode == "answer" and len({cite.subject for cite in citations}) > 1:
+                grouped = recap(citations)
+                relevant = {subject for subject, status in grouped.items() if status == "conflict"}
+                if not relevant:
+                    relevant = {subject for subject, status in grouped.items() if status == "yes"}
+                citations = [cite for cite in citations if cite.subject in relevant]
+
+            state.index.record_audit(
+                caller=f"app:{client.app_id}", tool_name="http:search:evidence", archive_version=version,
+                max_privacy_level=client.max_privacy_level,
+                returned_ids=list(dict.fromkeys(cite.event_id for cite in citations)), redacted_count=0,
+            )
+            response: dict[str, Any] = dict(archive_version=version, sources_considered=count, citations=citations)
+            if plan is not None:
+                response["condition"] = {"field": plan.field_name, "operator": plan.op,
+                                         "value": plan.value, "member": plan.member}
+            if req.mode == "schedule":
+                return {**response, "dates": sorted({cite.date for cite in citations if cite.date})}
+            outcomes = recap(citations)
+            if req.mode == "confirmed-list":
+                return {**response, "items": [subject for subject, value in outcomes.items() if value == "yes"],
+                        "recap": outcomes}
+            return {**response, "verdict": verdict(citations), "recap": outcomes}
 
     return app
 
@@ -2299,7 +2653,17 @@ def run_server() -> None:
     host = os.environ.get("CONTINUUM_HOST", "127.0.0.1")
     port = int(os.environ.get("CONTINUUM_PORT", "8765"))
     enable_sem = os.environ.get("CONTINUUM_ENABLE_SEMANTIC", "1").strip() != "0"
-    app = create_backend_app(enable_semantic_search=enable_sem)
+    catalogue_path = os.environ.get("CONTINUUM_OPENGYM_CATALOGUE", "").strip()
+    fields = None
+    if catalogue_path:
+        names = json.loads(Path(catalogue_path).expanduser().read_text(encoding="utf-8-sig"))
+        if not isinstance(names, dict) or not names or not all(isinstance(name, str) and name.strip() for name in names.values()):
+            raise ValueError("CONTINUUM_OPENGYM_CATALOGUE must name a JSON object mapping exercise IDs to names")
+        fields = opengym_evidence_fields(names)
+    app = create_backend_app(enable_semantic_search=enable_sem, evidence_fields=fields,
+                             structured_prewarm=os.environ.get("CONTINUUM_SEARCH_PREWARM", "1") != "0",
+                             structured_timeout=float(os.environ.get("CONTINUUM_STRUCTURED_TIMEOUT", "18")),
+                             structured_record_limit=int(os.environ.get("CONTINUUM_STRUCTURED_RECORD_LIMIT", "2048")))
     uvicorn.run(app, host=host, port=port)
 
 

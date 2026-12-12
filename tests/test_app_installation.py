@@ -1,4 +1,5 @@
 import asyncio
+import json
 import shutil
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
@@ -54,6 +55,54 @@ def install_ledger(client: TestClient):
     result = response.json()
     assert result["created"]
     return {"Authorization": f"Bearer {result['api_token']}"}
+
+
+def test_installed_fields_and_local_ids_are_scoped_per_domain(tmp_path):
+    seen = []
+
+    class Model:
+        def close(self):
+            pass
+
+        def complete_json(self, messages, schema, *, max_tokens):
+            prompt = json.loads(messages[-1]["content"])
+            if "aggregation" in prompt:
+                return {"operation": "sum", "quote": "合计"}
+            seen.append(prompt["views"])
+            field, = prompt["fields"]
+            return {"mode": "sum", "view": prompt["views"][0], "dates": [], "order": "all", "filters": [],
+                    "measure": {"field": field, "member": "", "quote": "金额", "grouping": ""}}
+
+    def backend():
+        return create_backend_app(tmp_path, admin_token="test-admin", search_model=Model(), enable_semantic_search=False)
+
+    table = {"data_schema": {"type": "object", "properties": {"amount": {"type": "integer"}}},
+             "search_fields": {"amount": {"description": "金额", "sum_unit": "分"}}}
+    grants = {}
+    ids = set()
+    with TestClient(backend()) as client:
+        for domain, amount in (("travel", 51), ("office", 83)):
+            manifest = {"name": domain, "domain": domain, "tables": {"expense": table, "refund": table}}
+            install = client.put(f"/v1/apps/{domain}/installation", json=manifest, headers=ADMIN)
+            assert install.status_code == 200, install.text
+            headers = grants[domain] = {"Authorization": "Bearer " + install.json()["api_token"]}
+            for kind in manifest["tables"]:
+                body = {"domain": domain, "kind": kind, "local_id": "1", "data": {"amount": amount}}
+                response = client.post("/v1/records", headers=headers, json=body)
+                assert response.status_code == 201, response.text
+                ids.add(response.json()["record"]["entity_id"])
+                assert client.post("/v1/records", headers=headers, json=body).status_code == 409
+            search = {"query": "金额合计多少", "kind": "expense"}
+            result = client.post("/v1/search", headers=headers, json=search).json()
+            assert result["structured"]["value"] == amount
+            assert result["structured"]["contributors"][0]["pointers"][0] == "/data/amount"
+        assert len(ids) == 4 and seen == [["travel/expense"], ["office/expense"]]
+        denied = client.post("/v1/search", headers=headers, json={**search, "domains": ["travel"]})
+        assert denied.status_code == 403
+        assert client.post("/v1/records", headers=headers, json={**body, "entity_id": "x"}).status_code == 422
+    with TestClient(backend()) as client:
+        result = client.post("/v1/search", headers=grants["travel"], json=search).json()
+        assert result["structured"]["value"] == 51
 
 
 def create_account(client: TestClient, auth: dict[str, str]) -> None:

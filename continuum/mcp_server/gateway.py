@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Literal
 
 from continuum.domain.models import (
     AppClientRecord,
@@ -13,7 +13,10 @@ from continuum.domain.models import (
     TimePrecision,
 )
 from continuum.index.sqlite_index import SQLiteReadIndex
+from continuum.domain.table_schema import EvidenceState
 from continuum.records import RecordWriter
+from continuum.retrieval.intent_reader import SearchIntentReader
+from continuum.retrieval.record_search import lookup_records
 from continuum.vault.store import VaultStore
 
 
@@ -70,6 +73,7 @@ class ContinuumMCPGateway:
         index: SQLiteReadIndex,
         embedder: Any | None = None,
         reranker: Any | None = None,
+        intent_reader: SearchIntentReader | None = None,
         caller_policies: dict[str, PrivacyLevel] | None = None,
     ) -> None:
         self.vault = vault
@@ -77,6 +81,7 @@ class ContinuumMCPGateway:
         self._writer = RecordWriter(vault, index)
         self.embedder = embedder
         self.reranker = reranker
+        self.intent_reader = intent_reader
         self.caller_policies = dict(DEFAULT_CALLER_POLICIES)
         if caller_policies:
             self.caller_policies.update(caller_policies)
@@ -178,6 +183,8 @@ class ContinuumMCPGateway:
         tags: list[str] | None = None,
         start: str | None = None,
         end: str | None = None,
+        timezone_name: str = "UTC",
+        evidence: EvidenceState | Literal["any"] | None = None,
         limit: int = 10,
         archive_version: int | None = None,
         privacy_floor: PrivacyLevel | None = None,
@@ -187,102 +194,17 @@ class ContinuumMCPGateway:
         eff_domains = self._resolve_domains(domains, allowed_domains, caller=caller)
         target_ver = archive_version if archive_version is not None else self.index.get_active_version()
         clamped_limit = max(1, min(int(limit), 100))
-        dt_s = _parse_dt(start, end_of_day=False) if start else None
-        dt_e = _parse_dt(end, end_of_day=True) if end else None
-        q_clean = (query or "").strip() or None
         default_roles = [RecordRole.FACT, RecordRole.ENTITY]
 
-        # Count privacy-blocked items in the exact same filter slice
-        _, total_allowed, _ = self.index.query_records(
-            start=dt_s,
-            end=dt_e,
-            domains=eff_domains,
-            roles=default_roles,
-            event_type=kind,
-            tags=tags,
-            q=q_clean,
-            archive_version=target_ver,
-            max_privacy_level=priv_floor,
-            sort="-occurred_at",
-            limit=1,
-            offset=0,
+        match_quotes: dict[str, str] = {}
+        plan, (mode, matched, blocked_count) = lookup_records(
+            self.index, query or "", start=start, end=end, timezone_name=timezone_name, evidence=evidence,
+            domains=eff_domains, roles=default_roles, kind=kind, tags=tags,
+            archive_version=target_ver, max_privacy_level=priv_floor, limit=clamped_limit,
+            get_models=lambda: (self.embedder, self.reranker), count_redactions=True,
+            project=lambda ev: self._sanitize_event_for_caller(ev, priv_floor)[0],
+            reader=self.intent_reader, match_quotes=match_quotes,
         )
-        _, total_l0, _ = self.index.query_records(
-            start=dt_s,
-            end=dt_e,
-            domains=eff_domains,
-            roles=default_roles,
-            event_type=kind,
-            tags=tags,
-            q=q_clean,
-            archive_version=target_ver,
-            max_privacy_level=PrivacyLevel.L0_LOCAL_ONLY,
-            sort="-occurred_at",
-            limit=1,
-            offset=0,
-        )
-        blocked_count = max(0, total_l0 - total_allowed)
-
-        matched: list[tuple[EventRecord, float | None]]
-        if q_clean and self.embedder is not None:
-            mode = "hybrid"
-            hits = self.index.hybrid_search(
-                q_clean,
-                dt_s or _parse_dt("1970-01-01", end_of_day=False),
-                dt_e or _parse_dt("2100-12-31", end_of_day=True),
-                embedder=self.embedder,
-                reranker=self.reranker,
-                domains=eff_domains,
-                roles=default_roles,
-                archive_version=target_ver,
-                max_privacy_level=priv_floor,
-                top_k=clamped_limit * 2 if (kind or tags) else clamped_limit,
-            )
-            req_tags = {t.strip() for t in (tags or []) if t.strip()}
-            filtered_hits: list[tuple[EventRecord, float | None]] = []
-            for ev, score, _ in hits:
-                if kind and ev.event_type != kind:
-                    continue
-                if req_tags and not req_tags.issubset(set(ev.tags)):
-                    continue
-                filtered_hits.append((ev, round(score, 4)))
-                if len(filtered_hits) >= clamped_limit:
-                    break
-            matched = filtered_hits
-        else:
-            mode = "lexical" if q_clean else "filter"
-            evs, _, _ = self.index.query_records(
-                start=dt_s,
-                end=dt_e,
-                domains=eff_domains,
-                roles=default_roles,
-                event_type=kind,
-                tags=tags,
-                q=q_clean,
-                archive_version=target_ver,
-                max_privacy_level=priv_floor,
-                sort="-occurred_at",
-                limit=clamped_limit,
-                offset=0,
-            )
-            if not evs and q_clean and " " in q_clean:
-                kws = [w for w in q_clean.split() if w.strip()]
-                ev_hits = self.index.query_events(
-                    dt_s or _parse_dt("1970-01-01", end_of_day=False),
-                    dt_e or _parse_dt("2100-12-31", end_of_day=True),
-                    domains=eff_domains,
-                    roles=default_roles,
-                    archive_version=target_ver,
-                    max_privacy_level=priv_floor,
-                    keywords=kws,
-                )
-                req_tags = {t.strip() for t in (tags or []) if t.strip()}
-                evs = [
-                    e
-                    for e in ev_hits
-                    if (not kind or e.event_type == kind) and (not req_tags or req_tags.issubset(set(e.tags)))
-                ][:clamped_limit]
-            matched = [(ev, 1.0 if q_clean else None) for ev in evs]
 
         items: list[dict[str, Any]] = []
         field_redactions = 0
@@ -290,6 +212,8 @@ class ContinuumMCPGateway:
             obj, r_cnt = self._sanitize_event_for_caller(ev, priv_floor)
             if score is not None:
                 obj["score"] = score
+            if ev.event_id in match_quotes:
+                obj["match_quote"] = match_quotes[ev.event_id]
             items.append(obj)
             field_redactions += r_cnt
 
@@ -307,6 +231,7 @@ class ContinuumMCPGateway:
             "archive_version": target_ver,
             "privacy_floor": int(priv_floor),
             "mode": mode,
+            "search_plan": plan.model_dump(mode="json"),
             "count": len(items),
             "redacted_count": total_redacted,
             "results": items,
@@ -442,6 +367,9 @@ class ContinuumMCPGateway:
                         "tags": {"type": "array", "items": {"type": "string"}},
                         "start": {"type": "string", "description": "Optional inclusive ISO date (YYYY-MM-DD) or timestamp"},
                         "end": {"type": "string", "description": "Optional inclusive ISO date (YYYY-MM-DD) or timestamp"},
+                        "timezone": {"type": "string", "description": "IANA timezone for calendar phrases and local timestamps", "default": "UTC"},
+                        "evidence": {"type": "string", "enum": ["planned", "completed", "cancelled", "any"],
+                                     "description": "Required source-declared action state. Omit for automatic intent selection."},
                         "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 10},
                         "archive_version": {"type": "integer", "minimum": 1},
                     },
@@ -505,6 +433,8 @@ class ContinuumMCPGateway:
                 tags=args.get("tags"),
                 start=args.get("start"),
                 end=args.get("end"),
+                timezone_name=args.get("timezone", "UTC"),
+                evidence=args.get("evidence"),
                 limit=int(args.get("limit", 10)),
                 archive_version=args.get("archive_version"),
                 caller=caller,
