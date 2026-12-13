@@ -38,6 +38,23 @@ class SearchField(BaseModel):
     single_record: bool = False
 
 
+class QueryTemplate(BaseModel):
+    """App-declared preset query template executed without LLM planning."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    title: SearchTerm
+    triggers: list[SearchTerm] = Field(default_factory=list, max_length=16)
+    mode: Literal["list", "count", "sum", "days", "report"]
+    order: Literal["all", "latest", "earliest"] = "all"
+    take: int = Field(default=1, ge=1, le=50)
+    offset: int = Field(default=0, ge=0, le=50)
+    measure: str = ""
+    summary_contains: str = ""
+    evidence: Literal["", "planned", "completed", "cancelled"] = ""
+    filters: list[dict[str, Any]] = Field(default_factory=list, max_length=6)
+    report: dict[str, Any] | None = None
+
+
 class TableDefinition(BaseModel):
     """App-independent contract for the JSON payload of one logical table."""
 
@@ -56,6 +73,7 @@ class TableDefinition(BaseModel):
         default_factory=list, max_length=32, description="Aspect nouns referring to the visible record summary.",
     )
     search_fields: dict[str, SearchField] = Field(default_factory=dict)
+    search_templates: dict[str, QueryTemplate] = Field(default_factory=dict)
     search_evidence: dict[EvidenceState, dict[str, str | int | float | bool | None]] = Field(
         default_factory=dict,
         description="Payload field equalities for records written under this schema. An empty predicate covers all of them.",
@@ -92,6 +110,14 @@ class TableDefinition(BaseModel):
                 raise ValueError(f"Only integer fields can be summed: {name}")
             if spec.single_record and not spec.sum_unit:
                 raise ValueError(f"single_record requires sum_unit: {name}")
+        for tname, tpl in self.search_templates.items():
+            if not tname.strip():
+                raise ValueError("Template name must not be blank")
+            if tpl.mode == "sum":
+                rule = properties.get(tpl.measure)
+                ftype = rule.get("type") if isinstance(rule, dict) else None
+                if ftype not in ("integer", "number"):
+                    raise ValueError(f"Template '{tname}' sum measure '{tpl.measure}' must be a numeric property")
         for field in self.references:
             rule = properties[field]
             field_type = rule.get("type") if isinstance(rule, dict) else None
@@ -138,6 +164,7 @@ class TableDefinition(BaseModel):
             and set(previous.search_summary_terms).issubset(self.search_summary_terms)
             and set(previous.search_summary_aspects).issubset(self.search_summary_aspects)
             and all(self.search_fields.get(key) == value for key, value in previous.search_fields.items())
+            and all(self.search_templates.get(key) == value for key, value in previous.search_templates.items())
             and Draft202012Validator({"const": previous.search_evidence}).is_valid({
                 key: self.search_evidence[key] for key in previous.search_evidence.keys() & self.search_evidence.keys()
             })

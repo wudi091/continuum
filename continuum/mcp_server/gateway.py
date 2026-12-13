@@ -16,12 +16,12 @@ from continuum.index.sqlite_index import SQLiteReadIndex
 from continuum.domain.table_schema import EvidenceState
 from continuum.records import RecordWriter
 from continuum.retrieval.calendar import search_range, search_timezone
-from continuum.retrieval.event_interval import DayDifference
 from continuum.retrieval.intent_reader import SearchIntentReader
-from continuum.retrieval.record_search import lookup_records
-from continuum.retrieval.search_answer import search_answer
-from continuum.retrieval.structured_query import query_structured_records
-from continuum.retrieval.table_query import table_choices, table_query_candidates
+from continuum.retrieval.query_planner import build_table_catalog, execute_unified_plan, plan_unified_query
+from continuum.retrieval.query_templates import match_preset_template, resolve_explicit_template
+from continuum.retrieval.record_search import fallback_search
+from continuum.retrieval.search_answer import synthesize_answer
+from continuum.retrieval.structured_runtime import PlanningUnavailable, StructuredPlanner
 from continuum.vault.store import VaultStore
 
 
@@ -79,6 +79,7 @@ class ContinuumMCPGateway:
         embedder: Any | None = None,
         reranker: Any | None = None,
         intent_reader: SearchIntentReader | None = None,
+        planner: StructuredPlanner | None = None,
         caller_policies: dict[str, PrivacyLevel] | None = None,
         structured_record_limit: int = 2048,
     ) -> None:
@@ -88,6 +89,7 @@ class ContinuumMCPGateway:
         self.embedder = embedder
         self.reranker = reranker
         self.intent_reader = intent_reader
+        self.planner = planner
         self.structured_record_limit = structured_record_limit
         self.caller_policies = dict(DEFAULT_CALLER_POLICIES)
         if caller_policies:
@@ -186,6 +188,8 @@ class ContinuumMCPGateway:
         *,
         caller: str,
         query: str | None = None,
+        template: str | None = None,
+        template_params: dict[str, Any] | None = None,
         domains: list[str] | None = None,
         kind: str | None = None,
         tags: list[str] | None = None,
@@ -204,59 +208,126 @@ class ContinuumMCPGateway:
         clamped_limit = max(1, min(int(limit), 100))
         default_roles = [RecordRole.FACT, RecordRole.ENTITY]
 
-        match_quotes: dict[str, str] = {}
-        candidates = table_query_candidates(self.index, query or "", eff_domains, kind, timezone_name,
-                                            lambda: (self.embedder, self.reranker))
+        zone = search_timezone(timezone_name)
+        bounds = search_range(start, end, zone)
         structured = None
         items: list[dict[str, Any]] = []
-        if isinstance(candidates, DayDifference):
-            zone = search_timezone(timezone_name)
-            search_plan, structured, pairs, blocked_count = candidates.execute(
-                self.index, query, search_range(start, end, zone), default_roles, evidence, target_ver, priv_floor,
-                tags=tags, count_redactions=True,
+        matched: list[tuple[EventRecord, float | None]] = []
+        blocked_count = 0
+        planned_topic: str | None = None
+        planned_windows: list[tuple[datetime | None, datetime | None]] | None = None
+        planned_evidence: EvidenceState | None = None
+        intent_source: Literal["literal", "model", "template"] | None = None
+
+        query_text = (query or "").strip()
+        catalog = build_table_catalog(self.index.list_table_schemas(eff_domains, kind=kind))
+        answer_fn = (
+            self.planner.complete_ephemeral
+            if self.planner is not None
+            else (self.intent_reader.complete_json if self.intent_reader is not None else None)
+        )
+
+        report_client = AppClientRecord(
+            app_id=caller, name=caller, client_kind="mcp",
+            allowed_domains=eff_domains, max_privacy_level=priv_floor,
+            can_write=False, is_admin=False, created_at=datetime.now(timezone.utc),
+        )
+
+        def _serialize_report_row(ev: EventRecord, _c: AppClientRecord) -> tuple[dict[str, Any], int]:
+            obj, r_cnt = self._sanitize_event_for_caller(ev, priv_floor)
+            return {**obj, "data": obj["payload"]}, r_cnt
+
+        # Stage 1: Preset Query Template (Explicit or High-Confidence Match)
+        planned = None
+        matched_tpl_id: str | None = None
+        if template:
+            hit = resolve_explicit_template(
+                template, template_params or {}, catalog, zone, question=query_text,
             )
-            mode, matched = "structured", [(event, None) for _, event in pairs[:clamped_limit]]
-        elif candidates and (len(candidates) > 1 or candidates[0].mode == "clarify"):
-            mode, matched, blocked_count = "structured", [], 0
-            structured = dict(operation="unresolved", reason="ambiguous_table" if len(candidates) > 1 else "uncertain_conditions")
-            search_plan = dict(topic=query, timezone=timezone_name, evidence=evidence, intent_source=candidates[0].source,
-                               table_choices=table_choices(candidates))
-        elif candidates:
-            ordered, = candidates
-            zone = search_timezone(timezone_name)
-            selection, search_plan = ordered.selection(query, zone, search_range(start, end, zone), default_roles, evidence)
-            selection.update(tags=tags, archive_version=target_ver)
-            mode, matched = "structured", []
-            structured, items, blocked_count = query_structured_records(
-                self.index, ordered, selection, priv_floor, clamped_limit,
-                lambda event: self._sanitize_event_for_caller(event, priv_floor),
-                scan_limit=self.structured_record_limit, count_redactions=True, project_record=ordered.projector({}),
+            if hit is not None:
+                planned = (hit[0], hit[1])
+                matched_tpl_id = hit[2]
+        elif query_text and catalog.tables:
+            hit = match_preset_template(query_text, catalog, zone)
+            if hit is not None:
+                planned = (hit[0], hit[1])
+                matched_tpl_id = hit[2]
+
+        # Stage 2: Model-Generated Unified Query Plan
+        if planned is None and query_text and (self.planner is not None or self.intent_reader is not None):
+            try:
+                if self.planner is not None:
+                    planned = self.planner.plan(query_text, catalog, zone)
+                elif self.intent_reader is not None:
+                    planned = plan_unified_query(query_text, catalog, zone, self.intent_reader.complete_json)
+            except PlanningUnavailable:
+                planned = None
+
+        if planned is not None:
+            draft, date_map = planned
+            mode, search_plan, structured, items, blocked_count, _ = execute_unified_plan(
+                draft, catalog, date_map,
+                question=query_text or (matched_tpl_id or ""), index=self.index, client=report_client,
+                serialize=lambda ev: self._sanitize_event_for_caller(ev, priv_floor),
+                serialize_for_report=_serialize_report_row,
+                zone=zone, bounds=bounds, roles=default_roles, privacy=priv_floor,
+                evidence=evidence, version=target_ver, limit=clamped_limit,
+                scan_limit=self.structured_record_limit, tags=tags, count_redactions=True,
             )
-        else:
-            plan, (mode, matched, blocked_count) = lookup_records(
-                self.index, query or "", start=start, end=end, timezone_name=timezone_name, evidence=evidence,
-                domains=eff_domains, roles=default_roles, kind=kind, tags=tags,
-                archive_version=target_ver, max_privacy_level=priv_floor, limit=clamped_limit,
-                get_models=lambda: (self.embedder, self.reranker), count_redactions=True,
-                project=lambda ev: self._sanitize_event_for_caller(ev, priv_floor)[0],
-                reader=self.intent_reader, match_quotes=match_quotes,
-            )
-            search_plan = plan.model_dump(mode="json")
+            if matched_tpl_id is not None:
+                search_plan["intent_source"] = "template"
+                search_plan["template"] = matched_tpl_id
+            if mode == "search":
+                structured = None
+                planned_topic = search_plan.get("topic")
+                planned_evidence = search_plan.get("planned_evidence")
+                intent_source = "model"
+                raw_win = search_plan.get("date_windows") or []
+                if raw_win:
+                    planned_windows = [
+                        (datetime.fromisoformat(w["start"]) if w["start"] else None,
+                         datetime.fromisoformat(w["end"]) if w["end"] else None)
+                        for w in raw_win
+                    ]
+            else:
+                returned_ids = [row["event_id"] for row in items]
+                if structured and structured.get("contributors"):
+                    returned_ids = [row["event_id"] for row in structured["contributors"]]
+                self.index.record_audit(
+                    caller=caller, tool_name="search", archive_version=target_ver,
+                    max_privacy_level=priv_floor, returned_ids=returned_ids, redacted_count=blocked_count,
+                )
+                ans_text, ans_source = synthesize_answer(
+                    query_text or (matched_tpl_id or ""), search_plan, items, structured, answer_fn,
+                )
+                return {
+                    "archive_version": target_ver, "privacy_floor": int(priv_floor), "mode": mode,
+                    "search_plan": search_plan, "answer": ans_text, "answer_source": ans_source,
+                    **({"structured": structured} if structured else {}),
+                    "count": len(items), "redacted_count": blocked_count, "results": items,
+                }
+
+        # Lightweight SQLite lexical/filter fallback (no vector RAG)
+        plan, (mode, matched, blocked_count) = fallback_search(
+            self.index, query_text,
+            topic=planned_topic, start=start, end=end, planned_windows=planned_windows,
+            timezone_name=timezone_name, evidence=evidence, planned_evidence=planned_evidence,
+            intent_source=intent_source, domains=eff_domains, roles=default_roles, kind=kind, tags=tags,
+            archive_version=target_ver, max_privacy_level=priv_floor, limit=clamped_limit,
+            count_redactions=True,
+        )
+        search_plan = plan.model_dump(mode="json")
 
         field_redactions = 0
         for ev, score in matched:
             obj, r_cnt = self._sanitize_event_for_caller(ev, priv_floor)
             if score is not None:
                 obj["score"] = score
-            if ev.event_id in match_quotes:
-                obj["match_quote"] = match_quotes[ev.event_id]
             items.append(obj)
             field_redactions += r_cnt
 
         total_redacted = blocked_count + field_redactions
         returned_ids = [row["event_id"] for row in items]
-        if structured and structured.get("contributors"):
-            returned_ids = [row["event_id"] for row in structured["contributors"]]
         self.index.record_audit(
             caller=caller,
             tool_name="search",
@@ -265,13 +336,14 @@ class ContinuumMCPGateway:
             returned_ids=returned_ids,
             redacted_count=total_redacted,
         )
+        ans_text, ans_source = synthesize_answer(query_text, search_plan, items, None, answer_fn)
         return {
             "archive_version": target_ver,
             "privacy_floor": int(priv_floor),
             "mode": mode,
             "search_plan": search_plan,
-            "answer": search_answer(search_plan, items, structured),
-            **({"structured": structured} if structured else {}),
+            "answer": ans_text,
+            "answer_source": ans_source,
             "count": len(items),
             "redacted_count": total_redacted,
             "results": items,
@@ -402,6 +474,14 @@ class ContinuumMCPGateway:
                             "type": "string",
                             "description": "Optional search query; omit to browse recent records matching filters",
                         },
+                        "template": {
+                            "type": "string",
+                            "description": "Optional preset query template ID (e.g. latest, count, sum, or domain/kind/name)",
+                        },
+                        "template_params": {
+                            "type": "object",
+                            "description": "Optional parameters for the selected preset template",
+                        },
                         "domains": {"type": "array", "items": {"type": "string"}},
                         "kind": {"type": "string", "description": "Optional record type filter (e.g. expense, workout, memory)"},
                         "tags": {"type": "array", "items": {"type": "string"}},
@@ -468,6 +548,8 @@ class ContinuumMCPGateway:
             )
             return self.search(
                 query=args.get("query"),
+                template=args.get("template"),
+                template_params=args.get("template_params"),
                 domains=args.get("domains"),
                 kind=args.get("kind"),
                 tags=args.get("tags"),

@@ -9,7 +9,6 @@ import numpy as np
 
 from continuum.config import default_cpu_threads
 from continuum.inference.devices import onnx_session
-from continuum.retrieval.event_classifier import EventClassifier
 
 
 BGE_ZH_QUERY_PREFIX = "为这个句子生成表示以用于检索相关文章："
@@ -37,7 +36,6 @@ class LocalONNXEmbedder:
         self.provider = self.session.get_providers()[0]
         self._input_names = {inp.name for inp in self.session.get_inputs()}
         self._lock = threading.Lock()
-        self.classify_event = EventClassifier(self.encode_documents)
 
     def encode_documents(self, texts: Sequence[str]) -> np.ndarray:
         if not texts:

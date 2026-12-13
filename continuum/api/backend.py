@@ -30,7 +30,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
 from continuum.api.aggregation import AggregateRequest, aggregate
-from continuum.api.report_query import ReportSource, search_report
 from continuum.api.auth_routes import _request_origin_and_rp, _request_public_url, register_auth_routes
 from continuum.api.mcp_routes import register_mcp_routes
 from continuum.api.backup import (
@@ -69,19 +68,19 @@ from continuum.index.sqlite_index import SQLiteReadIndex
 from continuum.inference.devices import Device
 from continuum.mcp_server.gateway import ALL_MCP_TOOL_NAMES, ContinuumMCPGateway
 from continuum.records import RecordWriter
-from continuum.retrieval.event_interval import DayDifference
-from continuum.retrieval.intent_reader import SearchIntentReader, SearchModel
-from continuum.retrieval.record_search import lookup_records
-from continuum.retrieval.report_intent import expand_followup, report_dimension
 from continuum.retrieval.calendar import search_bound, search_range, search_timezone
-from continuum.retrieval.search_answer import search_answer
+from continuum.retrieval.intent_reader import SearchIntentReader, SearchModel
+from continuum.retrieval.query_planner import build_table_catalog, execute_unified_plan, table_label
+from continuum.retrieval.query_templates import (
+    list_preset_templates,
+    match_preset_template,
+    resolve_explicit_template,
+)
+from continuum.retrieval.record_search import fallback_search
+from continuum.retrieval.search_answer import synthesize_answer
 from continuum.retrieval.search_models import SearchModelError, SearchModels
 from continuum.retrieval.source_evidence import EvidenceMode, EvidenceSource, SourceEvidenceReader, recap, select_subjects, verdict
-from continuum.retrieval.structured_evidence import EvidenceField, field_citations, plan_field_query
-from continuum.retrieval.structured_query import StructuredQuery, query_structured_records
 from continuum.retrieval.structured_runtime import PlanningUnavailable, StructuredPlanner
-from continuum.retrieval.table_fields import table_fields
-from continuum.retrieval.table_query import table_choices, table_label, table_query_candidates
 from continuum.vault.store import VaultStore, classify_media_kind
 from continuum.worker.runner import AsyncJobWorker
 
@@ -260,10 +259,10 @@ class KVPutRequest(BaseModel):
 
 
 class SearchRequest(BaseModel):
-    query: str = Field(min_length=1, max_length=500)
-    previous_query: str | None = Field(default=None, max_length=500, description="Previous report question for a short follow-up")
-    report_sources: dict[str, ReportSource] = Field(default_factory=dict, max_length=13,
-        description="Metric choices for the report, inherited only by follow-ups when previous_query is present.")
+    query: str = Field(default="", max_length=500)
+    template: str | None = Field(default=None, max_length=128, description="Explicit preset template ID (Stage 1)")
+    template_params: dict[str, Any] = Field(default_factory=dict, description="Optional parameters for preset template")
+    previous_query: str | None = Field(default=None, max_length=500)
     kind: str | None = Field(default=None, min_length=1, max_length=64)
     start: str | None = None
     end: str | None = None
@@ -665,14 +664,13 @@ def create_backend_app(
     reranker: Any | None = None,
     search_model: SearchModel | None = None,
     evidence_model: SearchModel | None = None,
-    evidence_fields: Mapping[str, EvidenceField] | None = None,
     structured_prewarm: bool = False,
     structured_timeout: float | None = None,
     structured_record_limit: int = 2048,
     max_blob_bytes: int = 50 * 1024 * 1024,
 ) -> FastAPI:
     if structured_timeout is None:
-        structured_timeout = 18.0 if evidence_fields else 90.0
+        structured_timeout = 90.0
     if not 0 < structured_timeout < float("inf") or structured_record_limit < 1:
         raise ValueError("Structured search needs a positive timeout and record limit")
     root_path = Path(data_root) if data_root is not None else default_data_dir()
@@ -690,38 +688,20 @@ def create_backend_app(
         search_model=search_model,
         max_blob_bytes=max_blob_bytes,
     )
-    field_catalogue = dict(evidence_fields or {})
     evidence_reader = SourceEvidenceReader(evidence_model) if evidence_model is not None else None
-
-    def search_fields(domains: list[str] | None, kind: str | None = None) -> dict[str, EvidenceField]:
-        native = {key: spec for key, spec in field_catalogue.items()
-                  if (domains is None or spec.domain in domains) and (kind is None or spec.kind == kind)}
-        # Load only the requested contracts, including newly installed and restored schemas.
-        if domains and (evidence_reader or state.intent_reader):
-            tables = state.index.list_table_schemas(domains, kind=kind, searchable_only=True)
-            return table_fields(tables) | native
-        return native
 
     def complete_search_json(messages, schema, *, max_tokens):
         reader = evidence_reader or state.intent_reader
         return reader.complete_json(messages, schema, max_tokens=max_tokens) if reader else None
 
-    planner = StructuredPlanner(complete_search_json, structured_timeout, state.get_retrieval_models)
-
-    def mcp_search_reader() -> SearchIntentReader | None:
-        reader = state.intent_reader
-        if isinstance(reader, SearchIntentReader):
-            return planner.bounded_reader(reader, lambda _reason: None)
-        return reader
+    planner = StructuredPlanner(complete_search_json, structured_timeout)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         state.start_background_worker()
         try:
             restored = state.search_models.restore(planner)
-            if not restored and structured_prewarm and field_catalogue and (evidence_reader or state.intent_reader):
-                planner.prewarm(field_catalogue)
-            elif not restored and structured_prewarm and state.intent_reader and state.intent_reader.file_name:
+            if not restored and structured_prewarm and state.intent_reader:
                 planner.prewarm_reader(state.intent_reader)
             yield
         finally:
@@ -1009,7 +989,8 @@ def create_backend_app(
         state,
         get_current_app=get_current_app,
         serialize_record=_serialize_record,
-        search_reader=mcp_search_reader,
+        planner=planner,
+        has_search_model=lambda: bool(evidence_reader or state.intent_reader),
         structured_record_limit=structured_record_limit,
     )
 
@@ -1071,7 +1052,7 @@ def create_backend_app(
     def get_status(client: AppClientRecord = Depends(get_current_app)) -> dict[str, Any]:
         manifest = state.vault.read_manifest()
         emb_status = state.get_embedding_status()
-        native_available = bool(search_fields(client.allowed_domains))
+        has_tables = bool(state.index.list_table_schemas(client.allowed_domains))
         search_status = planner.status()
         if search_status != "warming" and not (evidence_reader or state.intent_reader):
             search_status = "unavailable"
@@ -1082,8 +1063,8 @@ def create_backend_app(
             "pending_jobs": state.index.pending_job_count(),
             "semantic_search_ready": emb_status["embedder_ready"],
             "reranker_ready": emb_status["reranker_ready"],
-            "structured_search": search_status if native_available else "disabled",
-            "intent_search": search_status if state.intent_reader or search_status == "warming" else "disabled",
+            "structured_search": search_status if has_tables else "disabled",
+            "intent_search": search_status if (evidence_reader or state.intent_reader) or search_status == "warming" else "disabled",
             "embedding": emb_status,
             "caller": client.model_dump(mode="json"),
         }
@@ -2392,68 +2373,18 @@ def create_backend_app(
             headers={**base_headers, "Content-Length": str(len(data))},
         )
 
-    # -------- 6. Unified Role-Filtered Search (Excludes `catalog` Noise by Default) --------
+    # -------- 6. 3-Stage Search (1: Preset Template -> 2: Model Plan -> 3: Model Answer; No RAG) --------
 
-    def search_structured_records(
-        req: SearchRequest, client: AppClientRecord, fields: dict[str, EvidenceField], roles: list[RecordRole], version: int,
-        candidates: list[StructuredQuery] | DayDifference | None = None, *, trace: dict | None = None,
-    ) -> dict[str, Any] | None:
-        started = time.perf_counter()
-        structured: dict[str, Any] = {"operation": "unresolved", "reason": "unsupported"}
-        try:
-            zone = search_timezone(req.timezone)
-            bounds = search_range(req.start, req.end, zone)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        search_plan: dict[str, Any] = {"topic": req.query, "timezone": zone.key, "evidence": req.evidence}
-        results: list[dict[str, Any]] = []
-        redacted_total = 0
-        plan = None
-        if isinstance(candidates, DayDifference):
-            search_plan, structured, matches, _ = candidates.execute(
-                state.index, req.query, bounds, roles, req.evidence, version, client.max_privacy_level, trace=trace,
-            )
-            roles = search_plan["roles"]
-            for operand, event in matches[:req.top_k]:
-                row, redacted = _serialize_record(event, client)
-                if project := operand.projector(fields):
-                    row.update(project(row))
-                results.append(row)
-                redacted_total += redacted
-        elif candidates:
-            if len(candidates) == 1 and candidates[0].mode != "clarify":
-                plan, = candidates
-            else:
-                structured["reason"] = "ambiguous_table" if len(candidates) > 1 else "uncertain_conditions"
-                search_plan.update(intent_source=candidates[0].source, table_choices=table_choices(candidates))
-        else:
-            try:
-                plan = planner.plan(req.query, fields, zone)
-            except PlanningUnavailable as exc:
-                structured["reason"] = exc.reason
-        if plan == "search":
-            return None
-
-        if plan is not None:
-            selection, search_plan = plan.selection(req.query, zone, bounds, roles, req.evidence)
-            roles = selection["roles"]
-            selection["archive_version"] = version
-            structured, results, redacted_total = query_structured_records(
-                state.index, plan, selection, client.max_privacy_level, req.top_k,
-                lambda event: _serialize_record(event, client), scan_limit=structured_record_limit,
-                project_record=plan.projector(fields), trace=trace,
-            )
-
-        structured["elapsed_ms"] = round((time.perf_counter() - started) * 1000)
-        state.index.record_audit(
-            caller=f"app:{client.app_id}", tool_name="http:search", archive_version=version,
-            max_privacy_level=client.max_privacy_level,
-            returned_ids=list(dict.fromkeys(row["entity_id"] for row in [*results, *structured.get("contributors", [])])),
-            redacted_count=redacted_total,
-        )
-        return {"archive_version": version, "privacy_floor": int(client.max_privacy_level),
-                "roles": [role.value for role in roles], "mode": "structured", "search_plan": search_plan,
-                "count": len(results), "results": results, "structured": structured}
+    @app.get("/v1/search/templates")
+    def get_search_templates(
+        domains: str | None = Query(default=None),
+        kind: str | None = Query(default=None),
+        client: AppClientRecord = Depends(search_access),
+    ) -> dict[str, Any]:
+        req_domains = [d.strip() for d in domains.split(",") if d.strip()] if domains else None
+        eff_domains = _resolve_read_domains(client, req_domains)
+        catalog = build_table_catalog(state.index.list_table_schemas(eff_domains, kind=kind))
+        return {"templates": list_preset_templates(catalog)}
 
     @app.post("/v1/search")
     def search_records(
@@ -2461,13 +2392,24 @@ def create_backend_app(
         request: Request,
         client: AppClientRecord = Depends(search_access),
     ) -> dict[str, Any]:
+        if not req.query.strip() and not req.template:
+            raise HTTPException(status_code=422, detail="Either query or template is required")
         trace = {} if req.include_trace else None
         started = time.perf_counter()
         result = run_search(req, request, client, trace)
         retrieved = time.perf_counter()
-        result["answer"] = search_answer(
-            result["search_plan"], result["results"], result.get("structured"), fallback=result.get("search_fallback"),
+        answer_fn = (
+            planner.complete_ephemeral
+            if not req.lexical_only and (evidence_reader or state.intent_reader)
+            else None
         )
+        question_for_answer = req.query.strip() or f"执行预设模板 {req.template}"
+        answer_text, answer_source = synthesize_answer(
+            question_for_answer, result["search_plan"], result["results"],
+            result.get("structured"), answer_fn, fallback=result.get("search_fallback"),
+        )
+        result["answer"] = answer_text
+        result["answer_source"] = answer_source
         if trace is not None:
             trace["search_ms"] = round((retrieved - started) * 1000, 2)
             trace["answer_ms"] = round((time.perf_counter() - retrieved) * 1000, 2)
@@ -2478,84 +2420,171 @@ def create_backend_app(
         eff_domains = _resolve_read_domains(client, req.domains)
         eff_roles = _parse_roles(req.roles) if req.roles is not None else [RecordRole.FACT, RecordRole.ENTITY]
         target_ver = req.version if req.version is not None else state.index.get_active_version()
-
-        if not req.lexical_only:
-            can_report = not req.kind and req.roles is None and req.evidence in (None, "any")
-            question, candidates = req.query, []
-            try:
-                if can_report and req.previous_query and (req.report_sources or report_dimension(req.previous_query)):
-                    question = expand_followup(req.query, req.previous_query, search_timezone(req.timezone))
-                # Explicit grouping wins. A fully bound event query wins over a guessed dimension
-                # such as the table title in "上次的阅读到现在过了多久".
-                dimension = report_dimension(question) if can_report else None
-                if not dimension:
-                    candidates = table_query_candidates(state.index, req.query, eff_domains, req.kind, req.timezone,
-                                                        state.get_retrieval_models)
-                    if can_report and isinstance(candidates, list) and all(
-                        p.mode == "clarify" and not p.clarification for p in candidates
-                    ):
-                        dimension = report_dimension(question, lambda: state.index.list_table_schemas(eff_domains))
-            except ValueError as exc:
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
-            if dimension:
-                sources = {} if req.previous_query and question == req.query else req.report_sources
-                req = req.model_copy(update={"query": question, "report_sources": sources})
-                check_scope(request, "records:read")
-                scopes = request.state.oauth_scopes
-                model = planner if evidence_reader or state.intent_reader else None
-                try:
-                    return search_report(state.index, client, _serialize_record, req, dimension, model, eff_domains,
-                                         target_ver, allow_saved=scopes is None or "kv" in scopes)
-                except ValueError as exc:
-                    raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-            if candidates:
-                return search_structured_records(req, client, field_catalogue, eff_roles, target_ver, candidates, trace=trace)
-
-        native_scope = False
-        fields = {} if req.lexical_only else search_fields(eff_domains, req.kind)
-        if fields:
-            field_domains = {spec.domain for spec in fields.values()}
-            search_domains = eff_domains
-            if req.domains is None and (search_domains is None or not field_domains.issuperset(search_domains)):
-                search_domains = state.index.list_visible_record_domains(
-                    archive_version=target_ver, max_privacy_level=client.max_privacy_level,
-                    domains=eff_domains, roles=eff_roles,
-                )
-            if search_domains and field_domains.issuperset(search_domains):
-                native_scope = True
-                scoped = {name: spec for name, spec in fields.items() if spec.domain in search_domains}
-                structured = search_structured_records(req, client, scoped, eff_roles, target_ver, trace=trace)
-                if structured is not None:
-                    return structured
-
-        # A structured planner that chose ordinary search already used its LLM budget.
-        # ONNX retrieval is independent of that budget and the LLM inference slot.
-        reader = None if req.lexical_only or native_scope else state.intent_reader
-        fallback = None
-        if not req.lexical_only and not native_scope and reader is None and planner.status() == "warming":
-            fallback = "warming"
-
-        def flag_fallback(reason: str) -> None:
-            nonlocal fallback
-            fallback = reason
-
-        def project_record(event: EventRecord) -> dict[str, Any]:
-            return ContinuumMCPGateway._sanitize_event_for_caller(event, client.max_privacy_level)[0]
-
-        match_quotes: dict[str, str] = {}
         try:
-            if isinstance(reader, SearchIntentReader):
-                reader = planner.bounded_reader(reader, flag_fallback)
-            plan, (mode, matched, _) = lookup_records(
-                state.index, req.query, start=req.start, end=req.end, timezone_name=req.timezone,
-                evidence=req.evidence, reader=reader, project=project_record, kind=req.kind, prefer_literal=bool(fields),
-                get_models=None if req.lexical_only else state.get_retrieval_models,
-                domains=eff_domains, roles=eff_roles, archive_version=target_ver, match_quotes=match_quotes,
-                max_privacy_level=client.max_privacy_level, limit=req.top_k, trace=trace,
+            zone = search_timezone(req.timezone)
+            bounds = search_range(req.start, req.end, zone)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        catalog = build_table_catalog(state.index.list_table_schemas(eff_domains, kind=req.kind))
+        question = f"{req.previous_query}；追问：{req.query}" if req.previous_query else req.query
+        fallback: str | None = None
+        planned_topic: str | None = None
+        planned_windows: list[tuple[datetime | None, datetime | None]] | None = None
+        planned_evidence: EvidenceState | None = None
+        intent_source: Literal["literal", "model", "template"] | None = None
+
+        # ---- Stage 1: Preset Query Templates (Explicit or High-Confidence Match) ----
+        template_hit = None
+        if req.template:
+            template_hit = resolve_explicit_template(
+                req.template, req.template_params, catalog, zone, question=req.query,
             )
-            if native_scope:
-                plan.intent_source = "model"
+            if template_hit is None:
+                raise HTTPException(status_code=422, detail=f"Unknown or invalid preset template: {req.template}")
+        elif not req.lexical_only and not req.previous_query and catalog.tables:
+            template_hit = match_preset_template(req.query, catalog, zone)
+
+        if template_hit is not None:
+            draft, date_map, template_id = template_hit
+            plan_started = time.perf_counter()
+            if draft.mode == "report":
+                check_scope(request, "records:read")
+            mode, search_plan, structured, rows, redacted_total, out_roles = execute_unified_plan(
+                draft, catalog, date_map,
+                question=req.query or template_id, index=state.index, client=client,
+                serialize=lambda ev: _serialize_record(ev, client),
+                serialize_for_report=_serialize_record,
+                zone=zone, bounds=bounds, roles=eff_roles, privacy=client.max_privacy_level,
+                evidence=req.evidence, version=target_ver, limit=req.top_k,
+                scan_limit=structured_record_limit, trace=trace,
+            )
+            assert structured is not None
+            search_plan["intent_source"] = "template"
+            search_plan["template"] = template_id
+            structured["elapsed_ms"] = round((time.perf_counter() - plan_started) * 1000)
+            state.index.record_audit(
+                caller=f"app:{client.app_id}", tool_name="http:search", archive_version=target_ver,
+                max_privacy_level=client.max_privacy_level,
+                returned_ids=list(dict.fromkeys(
+                    row["entity_id"] for row in [*rows, *structured.get("contributors", [])]
+                )),
+                redacted_count=redacted_total,
+            )
+            return {
+                "archive_version": target_ver, "privacy_floor": int(client.max_privacy_level),
+                "roles": [r.value for r in out_roles], "mode": mode,
+                "search_plan": search_plan, "count": len(rows), "results": rows, "structured": structured,
+            }
+
+        # ---- Stage 2: Model-Generated Unified Query Plan ----
+        has_model = bool(evidence_reader or state.intent_reader) or planner.status() == "warming"
+        if not req.lexical_only and has_model:
+            literal_hit = (
+                not catalog.tables and not req.previous_query and len(req.query.strip()) <= 24
+                and not any(ch in req.query for ch in ("?", "？", "吗", "么", "几", "多少"))
+                and state.index.query_records(
+                    domains=eff_domains, roles=eff_roles, event_type=req.kind,
+                    start=bounds[0], end=bounds[1], q=req.query.strip(),
+                    evidence=None if req.evidence == "any" else req.evidence,
+                    archive_version=target_ver, max_privacy_level=client.max_privacy_level,
+                    limit=1, count_total=False,
+                )[0]
+            )
+            if literal_hit:
+                intent_source = "literal"
+                has_model = False
+
+        if not req.lexical_only and has_model:
+            plan_started = time.perf_counter()
+            planned = None
+            try:
+                planned = planner.plan(question, catalog, zone)
+            except PlanningUnavailable as exc:
+                fallback = exc.reason
+                if catalog.tables:
+                    structured = {
+                        "operation": "unresolved", "reason": exc.reason,
+                        "elapsed_ms": round((time.perf_counter() - plan_started) * 1000),
+                    }
+                    search_plan = {"topic": req.query, "timezone": zone.key, "evidence": req.evidence}
+                    state.index.record_audit(
+                        caller=f"app:{client.app_id}", tool_name="http:search", archive_version=target_ver,
+                        max_privacy_level=client.max_privacy_level, returned_ids=[], redacted_count=0,
+                    )
+                    return {
+                        "archive_version": target_ver, "privacy_floor": int(client.max_privacy_level),
+                        "roles": [r.value for r in eff_roles], "mode": "structured",
+                        "search_plan": search_plan, "count": 0, "results": [], "structured": structured,
+                    }
+
+            if planned is None and catalog.tables and fallback is None:
+                structured = {
+                    "operation": "unresolved", "reason": "unsupported",
+                    "elapsed_ms": round((time.perf_counter() - plan_started) * 1000),
+                }
+                search_plan = {"topic": req.query, "timezone": zone.key, "evidence": req.evidence}
+                state.index.record_audit(
+                    caller=f"app:{client.app_id}", tool_name="http:search", archive_version=target_ver,
+                    max_privacy_level=client.max_privacy_level, returned_ids=[], redacted_count=0,
+                )
+                return {
+                    "archive_version": target_ver, "privacy_floor": int(client.max_privacy_level),
+                    "roles": [r.value for r in eff_roles], "mode": "structured",
+                    "search_plan": search_plan, "count": 0, "results": [], "structured": structured,
+                }
+
+            if planned is not None:
+                draft, date_map = planned
+                if draft.mode == "report":
+                    check_scope(request, "records:read")
+                mode, search_plan, structured, rows, redacted_total, out_roles = execute_unified_plan(
+                    draft, catalog, date_map,
+                    question=req.query, index=state.index, client=client,
+                    serialize=lambda ev: _serialize_record(ev, client),
+                    serialize_for_report=_serialize_record,
+                    zone=zone, bounds=bounds, roles=eff_roles, privacy=client.max_privacy_level,
+                    evidence=req.evidence, version=target_ver, limit=req.top_k,
+                    scan_limit=structured_record_limit, trace=trace,
+                )
+                if mode != "search":
+                    assert structured is not None
+                    structured["elapsed_ms"] = round((time.perf_counter() - plan_started) * 1000)
+                    state.index.record_audit(
+                        caller=f"app:{client.app_id}", tool_name="http:search", archive_version=target_ver,
+                        max_privacy_level=client.max_privacy_level,
+                        returned_ids=list(dict.fromkeys(
+                            row["entity_id"] for row in [*rows, *structured.get("contributors", [])]
+                        )),
+                        redacted_count=redacted_total,
+                    )
+                    return {
+                        "archive_version": target_ver, "privacy_floor": int(client.max_privacy_level),
+                        "roles": [r.value for r in out_roles], "mode": mode,
+                        "search_plan": search_plan, "count": len(rows), "results": rows, "structured": structured,
+                    }
+                planned_topic = search_plan.get("topic")
+                planned_evidence = search_plan.get("planned_evidence")
+                intent_source = "model"
+                raw_win = search_plan.get("date_windows") or []
+                if raw_win:
+                    planned_windows = [
+                        (datetime.fromisoformat(w["start"]) if w["start"] else None,
+                         datetime.fromisoformat(w["end"]) if w["end"] else None)
+                        for w in raw_win
+                    ]
+
+        # Lightweight lexical/filter lookup (no vector RAG)
+        try:
+            plan, (mode, matched, _) = fallback_search(
+                state.index, req.query,
+                topic=planned_topic, start=req.start, end=req.end, planned_windows=planned_windows,
+                timezone_name=req.timezone, evidence=req.evidence, planned_evidence=planned_evidence,
+                intent_source="literal" if req.lexical_only else intent_source,
+                domains=eff_domains, roles=eff_roles, kind=req.kind,
+                archive_version=target_ver, max_privacy_level=client.max_privacy_level,
+                limit=req.top_k,
+            )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -2564,15 +2593,11 @@ def create_backend_app(
         for ev, score in matched:
             obj, r_cnt = _serialize_record(ev, client)
             obj["score"] = score
-            if ev.event_id in match_quotes:
-                obj["match_quote"] = match_quotes[ev.event_id]
             results.append(obj)
             redacted_total += r_cnt
 
         state.index.record_audit(
-            caller=f"app:{client.app_id}",
-            tool_name="http:search",
-            archive_version=target_ver,
+            caller=f"app:{client.app_id}", tool_name="http:search", archive_version=target_ver,
             max_privacy_level=client.max_privacy_level,
             returned_ids=[ev.entity_id or ev.event_id for ev, _ in matched],
             redacted_count=redacted_total,
@@ -2607,46 +2632,28 @@ def create_backend_app(
                 raise HTTPException(status_code=422, detail="Invalid evidence search time range")
 
             try:
-                plan = None
-                if req.mode != "schedule" and domains:
-                    fields = search_fields(domains)
-                    if {spec.domain for spec in fields.values()}.issuperset(domains):
-                        plan = plan_field_query(req.query, fields, domains, zone, evidence_reader.complete_json)
                 records, _, _ = state.index.query_records(
-                    domains=[plan.field.domain] if plan else domains, roles=roles, archive_version=version,
+                    domains=domains, roles=roles, archive_version=version,
                     max_privacy_level=client.max_privacy_level, start=lower, end=upper, limit=-1,
-                    event_type=plan.field.kind if plan else None, time_windows=(plan.windows or None) if plan else None,
                 )
-                if plan is not None:
-                    count = len(records)
-                    citations = field_citations(plan, (_serialize_record(row, client)[0] for row in records),
-                                                group_by=req.group_by, question=req.query)
-                else:
-                    sources = []
-                    for record in records:
-                        view, _ = ContinuumMCPGateway._sanitize_event_for_caller(record, client.max_privacy_level)
-                        summary = view.get("text_summary", "")
-                        if not summary.strip():
-                            continue
-                        entity_id = view["entity_id"]
-                        group = view["payload"].get(req.group_by) if req.group_by else None
-                        subject = group if isinstance(group, str) and group.strip() else entity_id
-                        sources.append(EvidenceSource(record.event_id, entity_id, subject, view["source_id"],
-                                                      summary, record.event_time_start))
-                    candidates = select_subjects(req.query, sources)
-                    count = len(candidates)
-                    if count > 64:
-                        raise HTTPException(status_code=422, detail="Narrow the evidence search to at most 64 source excerpts")
-                    citations = evidence_reader.read(req.query, candidates, mode=req.mode, zone=zone)
+                sources = []
+                for record in records:
+                    view, _ = ContinuumMCPGateway._sanitize_event_for_caller(record, client.max_privacy_level)
+                    summary = view.get("text_summary", "")
+                    if not summary.strip():
+                        continue
+                    entity_id = view["entity_id"]
+                    group = view["payload"].get(req.group_by) if req.group_by else None
+                    subject = group if isinstance(group, str) and group.strip() else entity_id
+                    sources.append(EvidenceSource(record.event_id, entity_id, subject, view["source_id"],
+                                                  summary, record.event_time_start))
+                candidates = select_subjects(req.query, sources)
+                count = len(candidates)
+                if count > 64:
+                    raise HTTPException(status_code=422, detail="Narrow the evidence search to at most 64 source excerpts")
+                citations = evidence_reader.read(req.query, candidates, mode=req.mode, zone=zone)
             except (ValueError, RuntimeError, OSError) as exc:
                 raise HTTPException(status_code=503, detail="Source evidence inference unavailable") from exc
-
-            if plan is not None and req.mode == "answer" and len({cite.subject for cite in citations}) > 1:
-                grouped = recap(citations)
-                relevant = {subject for subject, status in grouped.items() if status == "conflict"}
-                if not relevant:
-                    relevant = {subject for subject, status in grouped.items() if status == "yes"}
-                citations = [cite for cite in citations if cite.subject in relevant]
 
             state.index.record_audit(
                 caller=f"app:{client.app_id}", tool_name="http:search:evidence", archive_version=version,
@@ -2654,9 +2661,6 @@ def create_backend_app(
                 returned_ids=list(dict.fromkeys(cite.event_id for cite in citations)), redacted_count=0,
             )
             response: dict[str, Any] = dict(archive_version=version, sources_considered=count, citations=citations)
-            if plan is not None:
-                response["condition"] = {"field": plan.field_name, "operator": plan.op,
-                                         "value": plan.value, "member": plan.member}
             if req.mode == "schedule":
                 return {**response, "dates": sorted({cite.date for cite in citations if cite.date})}
             outcomes = recap(citations)
@@ -2673,7 +2677,7 @@ def run_server() -> None:
 
     host = os.environ.get("CONTINUUM_HOST", "127.0.0.1")
     port = int(os.environ.get("CONTINUUM_PORT", "8765"))
-    enable_sem = os.environ.get("CONTINUUM_ENABLE_SEMANTIC", "1").strip() != "0"
+    enable_sem = os.environ.get("CONTINUUM_ENABLE_SEMANTIC", "0").strip() != "0"
     app = create_backend_app(enable_semantic_search=enable_sem,
                              structured_prewarm=os.environ.get("CONTINUUM_SEARCH_PREWARM", "1") != "0",
                              structured_timeout=float(os.environ.get("CONTINUUM_STRUCTURED_TIMEOUT", "18")),

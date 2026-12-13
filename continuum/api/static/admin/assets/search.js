@@ -14,7 +14,7 @@ const states = new Map([["planned", "已安排"], ["scheduled", "已安排"], ["
   ["cancelled", "已取消"], ["canceled", "已取消"], ["any", "不限状态"]]);
 const modes = new Map([["hybrid", "混合检索"], ["lexical", "关键词检索"], ["filter", "条件筛选"], ["structured", "档案字段查询"], ["report", "跨表统计"]]);
 const intentSources = new Map([["literal", "原文直接命中，跳过模型解析"], ["model", "检索模型解析"],
-  ["schema", "按表定义直接查询"], ["offline", "本地语义分类，按表查询"]]);
+  ["template", "预设查询模板"], ["schema", "按表定义直接查询"], ["offline", "本地语义分类，按表查询"]]);
 const modesHint = new Map([["model", "从问题中识别"], ["phrase", "原文状态短语"], ["request", "手动筛选"]]);
 const operators = new Map([["exists", "有记录"], ["contains", "包含"], ["eq", "等于"], ["gte", "至少"],
   ["gt", "大于"], ["lte", "至多"], ["lt", "小于"], ["in", "属于"], ["nin", "排除"], ["ne", "不等于"]]);

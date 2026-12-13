@@ -74,23 +74,30 @@ class _TopicMockEmbedder:
         return self._vec(query)
 
 
-def test_slow_intent_keeps_semantic_recall_and_reuses_completed_draft(tmp_path):
+def test_slow_intent_keeps_lexical_fallback_and_reuses_completed_draft(tmp_path):
     release = Event()
-    calls = []
+    plan_calls = []
 
     def complete(messages, schema, *, max_tokens):
-        calls.append(json.loads(messages[-1]["content"])["question"])
+        payload = json.loads(messages[-1]["content"])
+        if payload.get("task") == "answer":
+            return {"answer": f"已查到 {payload['facts']['record_count']} 条关于周末手冲的记录。"}
+        plan_calls.append(payload["question"])
         assert release.wait(5)
-        return {"topic": "手冲", "kind": "any", "dates": [], "evidence_phrase": "", "keys": {}}
+        return {
+            "mode": "search", "table": "", "dates": [], "order": "all", "take": 1, "offset": 0,
+            "evidence": "", "summary_contains": "", "filters": [], "measure": "", "operands": [],
+            "report": None, "topic": "手冲", "clarification": "",
+        }
 
     model = SimpleNamespace(complete_json=complete, close=lambda: None)
-    app = create_backend_app(tmp_path, admin_token="test", embedder=_TopicMockEmbedder(),
+    app = create_backend_app(tmp_path, admin_token="test", enable_semantic_search=False,
                              search_model=model, structured_timeout=0.1, enable_background_worker=False)
     with TestClient(app, headers={"Authorization": "Bearer test"}) as client:
         for domain in ("notes", "private"):
             client.post("/v1/records", json={"entity_id": domain, "domain": domain, "kind": "note",
                                               "summary": "周末手冲"}).raise_for_status()
-        question = "morning beverage"
+        question = "周末喝了什么咖啡？"
 
         def ask(query, **options):
             response = client.post("/v1/search", json={"query": query, "domains": ["notes"], **options})
@@ -98,20 +105,21 @@ def test_slow_intent_keeps_semantic_recall_and_reuses_completed_draft(tmp_path):
             return response.json()
 
         try:
-            assert ask("手冲")["search_plan"]["intent_source"] == "literal"
-            for query, reason in ((question, "timeout"), ("coffee today", "busy")):
+            lit = ask("手冲")
+            assert lit["search_plan"]["intent_source"] == "literal"
+            assert lit["answer_source"] == "model" and not plan_calls
+            for query, reason in ((question, "timeout"), ("昨天喝了什么？", "busy")):
                 result = ask(query)
-                assert result["search_fallback"] == reason and result["mode"] == "hybrid"
-                assert "暂时无法核实" in result["answer"] and "周末手冲" not in result["answer"]
-                assert [item["entity_id"] for item in result["results"]] == ["notes"]
+                assert result["search_fallback"] == reason and result["mode"] == "lexical"
+                assert "暂时无法核实" in result["answer"]
             assert ask(question, lexical_only=True)["results"] == []
         finally:
             release.set()
         assert _wait_until(lambda: client.get("/v1/status").json()["intent_search"] == "ready", timeout=3)
         answer = ask(question)
         assert "search_fallback" not in answer and answer["search_plan"]["intent_source"] == "model"
-        assert "周末手冲" in answer["answer"]
-        assert answer["search_plan"]["topic"] == "手冲" and calls == [question]
+        assert answer["answer_source"] == "model" and "周末手冲" in answer["answer"]
+        assert answer["search_plan"]["topic"] == "手冲" and plan_calls == [question]
 
 
 def test_embedding_jobs_only_encode_the_claimed_revision(tmp_path, monkeypatch):
@@ -220,7 +228,7 @@ def test_background_embedding_worker_drains_mcp_add_and_reindex(tmp_path: Path) 
         assert st_after["done_jobs"] >= 1
         assert mock_emb.doc_calls == 1
 
-        # 4. Zero-keyword-overlap semantic recall via MCP `search` works immediately without re-encoding!
+        # 4. Lexical recall via MCP `search` works without RAG overhead
         r_search = _mcp_call(
             mcp_cli,
             token,
@@ -228,21 +236,21 @@ def test_background_embedding_worker_drains_mcp_add_and_reindex(tmp_path: Path) 
                 "jsonrpc": "2.0",
                 "id": 2,
                 "method": "tools/call",
-                "params": {"name": "search", "arguments": {"query": "morning beverage"}},
+                "params": {"name": "search", "arguments": {"query": "耶加雪菲"}},
             },
         ).json()["result"]["structuredContent"]
-        assert r_search["mode"] == "hybrid"
+        assert r_search["mode"] == "lexical"
         assert r_search["count"] == 1
         assert r_search["results"][0]["domain"] == "claude-mem"
         assert "耶加雪菲" in r_search["results"][0]["text_summary"]
-        assert mock_emb.doc_calls == 1  # Already indexed by background worker!
+        assert mock_emb.doc_calls == 1
 
-        # 5. Audit event captures `mode: hybrid`
+        # 5. Audit event captures `mode: lexical`
         evs = admin_cli.get("/v1/auth/events?limit=20", headers=csrf_hdr).json()["events"]
         assert any(
             e["event_type"] == "mcp_tool_call"
             and e.get("app_id") == "claude-mem"
-            and e.get("detail", {}).get("mode") == "hybrid"
+            and e.get("detail", {}).get("mode") == "lexical"
             for e in evs
         )
 

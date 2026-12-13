@@ -32,7 +32,7 @@ from pathlib import Path
 import llama_cpp
 import onnxruntime
 import tokenizers
-from continuum.retrieval.table_query import table_query_candidates
+from continuum.retrieval.query_planner import plan_unified_query
 from continuum.retrieval.search_answer import search_answer
 
 weights = {".gguf", ".onnx", ".onnx_data", ".safetensors", ".pt", ".pth", ".bin"}

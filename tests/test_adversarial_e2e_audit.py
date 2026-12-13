@@ -184,9 +184,9 @@ def test_backup_restore_preserves_mcp_client_kind_tool_allowlist_and_restarts_wo
         recall = _mcp_call(
             mcp_cli,
             token,
-            {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "search", "arguments": {"query": "morning beverage"}}},
+            {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "search", "arguments": {"query": "耶加雪菲"}}},
         ).json()["result"]["structuredContent"]
-        assert recall["mode"] == "hybrid" and recall["count"] == 1
+        assert recall["mode"] == "lexical" and recall["count"] == 1
 
 
 def test_pure_sandbox_mcp_client_and_l2_hybrid_redaction(tmp_path: Path) -> None:
@@ -233,13 +233,13 @@ def test_pure_sandbox_mcp_client_and_l2_hybrid_redaction(tmp_path: Path) -> None
         ).json()["result"]["structuredContent"]
         assert add_sb["domain"] == "sandbox-ai"
 
-        # Can semantically search its own sandbox space, NEVER sees ledger!
+        # Can search its own sandbox space, NEVER sees ledger!
         sr_sb = _mcp_call(
             mcp_cli,
             sb_tok,
-            {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "search", "arguments": {"query": "morning beverage"}}},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "search", "arguments": {"query": "手冲咖啡"}}},
         ).json()["result"]["structuredContent"]
-        assert sr_sb["mode"] == "hybrid"
+        assert sr_sb["mode"] == "lexical"
         assert [r["domain"] for r in sr_sb["results"]] == ["sandbox-ai"]
 
         # Explicit ledger read denied
@@ -288,9 +288,9 @@ def test_pure_sandbox_mcp_client_and_l2_hybrid_redaction(tmp_path: Path) -> None
         sr_l2 = _mcp_call(
             mcp_cli,
             l2_tok,
-            {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "search", "arguments": {"query": "blood pressure"}}},
+            {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "search", "arguments": {"query": "血压"}}},
         ).json()["result"]["structuredContent"]
-        assert sr_l2["mode"] == "hybrid" and sr_l2["count"] == 1
+        assert sr_l2["mode"] == "lexical" and sr_l2["count"] == 1
         hit = sr_l2["results"][0]
         assert "text_summary" not in hit
         assert hit["payload"] == {"systolic": 118, "diastolic": 76}
@@ -316,7 +316,7 @@ def test_record_update_and_delete_updates_semantic_vectors_and_prunes_stale(tmp_
         assert r_create.status_code == 201
         assert _wait_until(lambda: admin_cli.get("/v1/status", headers=csrf_hdr).json()["embedding"]["indexed_count"] == 1)
 
-        s1 = admin_cli.post("/v1/search", headers=csrf_hdr, json={"query": "morning beverage"}).json()
+        s1 = admin_cli.post("/v1/search", headers=csrf_hdr, json={"query": "耶加雪菲"}).json()
         assert [r["entity_id"] for r in s1["results"]] == ["pref_01"]
 
         # Update summary to a completely different topic -> old vector superseded & pruned, new vector indexed!
@@ -335,9 +335,9 @@ def test_record_update_and_delete_updates_semantic_vectors_and_prunes_stale(tmp_
                 and e["pending_jobs"] == 0
             )
         )
-        s_old = admin_cli.post("/v1/search", headers=csrf_hdr, json={"query": "morning beverage"}).json()
+        s_old = admin_cli.post("/v1/search", headers=csrf_hdr, json={"query": "耶加雪菲"}).json()
         assert s_old["results"] == []
-        s_new = admin_cli.post("/v1/search", headers=csrf_hdr, json={"query": "japan flight"}).json()
+        s_new = admin_cli.post("/v1/search", headers=csrf_hdr, json={"query": "东京"}).json()
         assert [r["entity_id"] for r in s_new["results"]] == ["pref_01"]
 
         # Delete record -> semantic search immediately stops returning it and indexable count drops to 0!

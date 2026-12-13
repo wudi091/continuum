@@ -14,7 +14,6 @@ from fastapi.testclient import TestClient
 from continuum.api.backend import create_backend_app
 from continuum.inference import devices
 from continuum.retrieval import intent_reader, search_models
-from continuum.retrieval.structured_evidence import EvidenceField, FieldObservation
 
 
 MODELS = "/v1/search/models"
@@ -267,14 +266,21 @@ def test_live_switch_waits_for_inference_and_replaces_cached_plans(tmp_path, mon
         def complete_json(self, messages, schema, *, max_tokens):
             if "ready" in schema["properties"]:
                 return {"ready": self.name != "broken.gguf"}
-            question = json.loads(messages[-1]["content"])["question"]
+            payload = json.loads(messages[-1]["content"])
+            if payload.get("task") == "answer":
+                return {"answer": f"模型 {self.name} 生成的回答"}
+            question = payload["question"]
             completions.append((self.name, question))
             if question == "查询完整训练记录":
                 infer_started.set()
                 assert allow_inference.wait(5)
-            return {"mode": "list", "view": "workout/session", "dates": [], "filters": [],
-                    "order": "latest" if self.name == "first.gguf" else "earliest",
-                    "measure": {"field": "", "member": "", "quote": "", "grouping": ""}}
+            return {
+                "mode": "list", "table": "workout/session", "dates": [],
+                "order": "latest" if self.name == "first.gguf" else "earliest",
+                "take": 1, "offset": 0, "evidence": "", "summary_contains": "",
+                "filters": [], "measure": "", "operands": [], "report": None,
+                "topic": "", "clarification": "",
+            }
 
     monkeypatch.setattr(devices, "llama_server", lambda _: Path("llama-server"))
     monkeypatch.setattr(devices, "server_devices", lambda _: ())
@@ -286,15 +292,8 @@ def test_live_switch_waits_for_inference_and_replaces_cached_plans(tmp_path, mon
     for name in ("first.gguf", "second.gguf", "broken.gguf"):
         (library / name).write_bytes(GGUF)
     data = tmp_path / "data"
-    fields = {
-        "session.title": EvidenceField(
-            "workout", "session", "记录标题", ("contains",),
-            lambda rec, _: FieldObservation(rec["summary"], ("/summary",)) if rec.get("summary") else None,
-        ),
-    }
-
     def make_app():
-        return create_backend_app(data, models_dir=library, admin_token="model-admin", evidence_fields=fields,
+        return create_backend_app(data, models_dir=library, admin_token="model-admin",
                                   enable_semantic_search=False, enable_background_worker=False)
 
     def activate(client, model_id):
@@ -307,11 +306,16 @@ def test_live_switch_waits_for_inference_and_replaces_cached_plans(tmp_path, mon
 
     with TestClient(make_app()) as client:
         assert client.get(MODELS, headers=ADMIN).json()["active"] is None
+        client.put("/v1/apps/workout/installation", headers=ADMIN, json={
+            "name": "Workout", "domain": "workout", "tables": {
+                "session": {"data_schema": {"type": "object", "properties": {"key": {"type": "string"}}}},
+            },
+        }).raise_for_status()
         for day, title in ((1, "早期训练"), (8, "近期训练")):
             client.post("/v1/records", headers=ADMIN, json={
                 "entity_id": f"session-{day}", "domain": "workout", "kind": "session", "summary": title,
                 "occurred_at": f"2026-12-{day:02d}T12:00:00+08:00", "source_id": "test",
-                "data": {"key": f"session-{day}", "value": {"entries": []}},
+                "data": {"key": f"session-{day}"},
             }).raise_for_status()
         assert activate(client, "first.gguf").status_code == 202
         assert _settled(client, "activation")["active"] == "first.gguf"

@@ -1,9 +1,13 @@
-"""Describe executed queries using only the plan and caller-visible evidence."""
+"""Stage 3: Unified model-grounded answer synthesis with deterministic fallback."""
 
+import json
 from calendar import monthrange
+from collections.abc import Callable
 from datetime import date, datetime, time
 from typing import Any
 from zoneinfo import ZoneInfo
+
+from continuum.retrieval.intent_reader import _object
 
 
 _REASONS = {
@@ -206,3 +210,136 @@ def search_answer(plan: dict[str, Any], rows: list[dict], facts: dict | None, *,
     if operation == "sum":
         return period + _sum(plan, facts, rows)
     return _events(plan, rows, facts["matched_records"])
+
+
+_ANSWER_PROMPT = (
+    "你是 Continuum 个人数据助手。严格依据 facts（已核实的本地时区结果与真实记录），用简洁自然的中文回答 question。\n"
+    "要求：\n"
+    "1. 只输出紧凑单行 JSON {\"answer\":\"...\"}；\n"
+    "2. 数值、日期、条数、名称必须与 facts 完全一致，严禁编造或自己重算；\n"
+    "3. 若 facts 中包含 selection_note，严格遵守其说明（返回的记录或分组已是筛选定位后的结果，切勿误以为全库只有这几条或自己重算中位数/平均值）；\n"
+    "4. 若 facts 标注 unresolved/unsupported，直接说明不支持该统计或缺少对应字段，不要说“没有记录”；\n"
+    "5. 120字以内，不暴露内部字段名。"
+)
+
+
+def _format_local_time(raw: str | None, precision: str | None, zone: ZoneInfo) -> str | None:
+    if not raw or not isinstance(raw, str):
+        return raw
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00")).astimezone(zone)
+    except ValueError:
+        return raw
+    if precision == "month":
+        return dt.strftime("%Y-%m")
+    if precision == "day":
+        return dt.strftime("%Y-%m-%d")
+    return dt.strftime("%Y-%m-%d %H:%M")
+
+
+def build_answer_facts(
+    question: str,
+    plan: dict[str, Any],
+    rows: list[dict[str, Any]],
+    structured: dict[str, Any] | None,
+    *,
+    fallback: str | None = None,
+) -> dict[str, Any]:
+    """Assemble a compact, caller-sanitized, local-timezone facts package for Stage-3 model synthesis."""
+    zone = ZoneInfo(plan.get("timezone") or "UTC")
+    local_windows = []
+    for win in plan.get("date_windows", []):
+        if not isinstance(win, dict):
+            continue
+        local_windows.append({
+            "start": _format_local_time(win.get("start"), "day", zone),
+            "end": _format_local_time(win.get("end"), "day", zone),
+        })
+
+    if structured and structured.get("operation") == "unresolved":
+        reason = structured.get("reason", "unsupported")
+        detail = structured.get("message") or _REASONS.get(reason, "当前表结构不支持该查询条件。")
+        return {
+            "task": "answer",
+            "question": question,
+            "facts": {
+                "status": "unresolved",
+                "reason": reason,
+                "reason_detail": detail,
+                "note": "本次未执行记录扫描，请直接向用户说明上述无法执行的原因，不要说档案里没有记录。",
+            },
+        }
+
+    compact_rows = []
+    for row in rows[:12]:
+        prec = row.get("time_precision")
+        local_time = _format_local_time(row.get("occurred_at") or row.get("event_time_start"), prec, zone)
+        compact_rows.append({
+            "entity_id": row.get("entity_id"),
+            "domain": row.get("domain"),
+            "kind": row.get("kind") or row.get("event_type"),
+            "local_time": local_time,
+            "summary": row.get("summary") or row.get("text_summary") or "",
+            "data": row.get("data", row.get("payload", {})),
+            **({"measure": row["measure"]} if "measure" in row else {}),
+        })
+    facts: dict[str, Any] = {
+        "timezone": zone.key,
+        "date_windows": local_windows,
+    }
+    if not (structured and structured.get("operation") == "report"):
+        facts["record_count"] = len(rows)
+        facts["records"] = compact_rows
+    if plan.get("table_label"):
+        facts["table_label"] = plan["table_label"]
+    if plan.get("order") in ("latest", "earliest"):
+        facts["selection_note"] = f"已按时间定位到目标记录：{_subject(plan)}（返回的记录即目标本身）。"
+    if structured and structured.get("operation") == "report" and "benchmark" in structured:
+        bm = structured["benchmark"]
+        cols = structured.get("columns") or {}
+        stat_zh = "中位数" if bm.get("statistic") == "median" else "平均值"
+        readable = {
+            (cols.get(k, {}).get("title") or k): f"{v}{cols.get(k, {}).get('unit', '')}"
+            for k, v in (bm.get("thresholds") or {}).items()
+        }
+        facts["selection_note"] = (
+            f"系统已基于全部 {bm.get('population', '')} 个分组算出{stat_zh}阈值（{readable}）并完成筛选，"
+            "groups 中的每一项都已经符合筛选条件；直接列举这些分组并引用上述阈值，切勿自己用剩余分组重算。"
+        )
+    if fallback:
+        facts["fallback_reason"] = fallback
+    if structured:
+        facts["structured"] = {k: v for k, v in structured.items() if k != "query"}
+    return {"task": "answer", "question": question, "facts": facts}
+
+
+def synthesize_answer(
+    question: str,
+    plan: dict[str, Any],
+    rows: list[dict[str, Any]],
+    structured: dict[str, Any] | None,
+    complete_json: Callable[..., str | dict[str, Any] | None] | None,
+    *,
+    fallback: str | None = None,
+) -> tuple[str, str]:
+    """Stage 3: Feed verified query output uniformly to the model for natural-language response.
+
+    Returns (answer_text, source) where source is 'model' or 'fallback'.
+    """
+    if complete_json is not None and fallback is None:
+        payload = build_answer_facts(question, plan, rows, structured)
+        messages = [
+            {"role": "system", "content": _ANSWER_PROMPT},
+            {"role": "user", "content": json.dumps(payload, ensure_ascii=False, separators=(",", ":"))},
+        ]
+        schema = _object({"answer": {"type": "string"}})
+        try:
+            raw = complete_json(messages, schema, max_tokens=220)
+            parsed = json.loads(raw) if isinstance(raw, str) else raw
+            if isinstance(parsed, dict):
+                text = parsed.get("answer")
+                if isinstance(text, str) and text.strip():
+                    return text.strip(), "model"
+        except Exception:
+            pass
+    return search_answer(plan, rows, structured, fallback=fallback), "fallback"

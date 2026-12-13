@@ -22,7 +22,7 @@ from starlette.concurrency import run_in_threadpool
 
 from continuum.domain.models import AppClientRecord, EventRecord, PrivacyLevel
 from continuum.mcp_server.gateway import ContinuumMCPGateway
-from continuum.retrieval.intent_reader import SearchIntentReader
+from continuum.retrieval.structured_runtime import StructuredPlanner
 
 
 SUPPORTED_MCP_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
@@ -75,7 +75,8 @@ def register_mcp_routes(
     *,
     get_current_app: Callable[..., AppClientRecord],
     serialize_record: Callable[[EventRecord, AppClientRecord], tuple[dict[str, Any], int]],
-    search_reader: Callable[[], SearchIntentReader | None],
+    planner: StructuredPlanner,
+    has_search_model: Callable[[], bool],
     structured_record_limit: int,
 ) -> None:
     def _build_gateway() -> ContinuumMCPGateway:
@@ -85,7 +86,7 @@ def register_mcp_routes(
             index=state.index,
             embedder=embedder,
             reranker=reranker,
-            intent_reader=search_reader(),
+            planner=planner if has_search_model() else None,
             structured_record_limit=structured_record_limit,
         )
 

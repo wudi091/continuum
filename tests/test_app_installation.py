@@ -57,117 +57,6 @@ def install_ledger(client: TestClient):
     return {"Authorization": f"Bearer {result['api_token']}"}
 
 
-def test_table_order_uses_authorized_contracts_without_a_model(tmp_path):
-    with TestClient(make_backend(tmp_path)) as client:
-        def install(domain, aliases, topics=()):
-            response = client.put(f"/v1/apps/{domain}/installation", headers=ADMIN, json={
-                "domain": domain, "name": domain, "tables": {"entry": {
-                    "data_schema": {"title": "读书笔记", "type": "object", "properties": {"title": {"type": "string"}}},
-                    "search_aliases": aliases, "search_summary_terms": list(topics),
-                }},
-            })
-            response.raise_for_status()
-            return response.json()
-
-        account = install("reading", [])
-        reader = {"Authorization": "Bearer " + account["api_token"]}
-        for date in ("2026-12-05", "2026-12-01"):
-            client.post("/v1/records", headers=reader, json={
-                "domain": "reading", "kind": "entry", "occurred_at": date, "data": {"title": date},
-                "summary": "科幻小说" if date == "2026-12-01" else "旅行日记",
-            }).raise_for_status()
-
-        def ask(query, headers=reader, **extra):
-            response = client.post("/v1/search", headers=headers, json={"query": query, **extra})
-            response.raise_for_status()
-            return response.json()
-
-        assert ask("查看最早一条读书笔记")["results"][0]["data"]["title"] == "2026-12-01"
-        install("reading", ["摘录", "阅读"])
-        install("library", ["摘录"])
-        question = "上次摘录了什么？"
-        assert ask(question)["results"][0]["data"]["title"] == "2026-12-05"
-        assert ask("最新一条记录", kind="entry")["search_plan"]["domain"] == "reading"
-        novel = ask("上次摘录了什么科幻小说")
-        assert novel["structured"]["reason"] == "uncertain_conditions" and not novel["results"]
-        install("reading", ["摘录", "阅读"], ["科幻小说"])
-        novel = ask("上次摘录了什么科幻小说")
-        assert novel["search_plan"]["summary_contains"] == "科幻小说"
-        assert novel["results"][0]["data"]["title"] == "2026-12-01"
-        comparison = ask("上次摘录和上上次相比")
-        assert comparison["structured"]["reason"] == "uncertain_conditions" and not comparison["results"]
-        ambiguous = ask(question, headers=ADMIN)
-        assert ambiguous["structured"]["reason"] == "ambiguous_table" and not ambiguous["results"]
-        assert {item["domain"] for item in ambiguous["search_plan"]["table_choices"]} == {"reading", "library"}
-        assert ask(question, headers=ADMIN, domains=["library"])["count"] == 0
-        assert client.post("/v1/search", headers=reader, json={"query": question, "domains": ["library"]}).status_code == 403
-
-
-def test_offline_metrics_bind_units_and_aggregate_before_pagination(tmp_path):
-    app = create_backend_app(tmp_path, admin_token="test-admin", enable_semantic_search=False,
-                             enable_background_worker=False, structured_record_limit=3)
-    with TestClient(app, headers=ADMIN) as client:
-        fields = {
-            "books": {"description": "书籍页数", "sum_unit": "页"},
-            "notes": {"description": "笔记页数", "sum_unit": "页"},
-            "minutes": {"description": "阅读时长", "sum_unit": "分钟"},
-        }
-        table = {"data_schema": {"type": "object", "properties": dict.fromkeys(fields, {"type": "integer"})},
-                 "search_aliases": ["阅读", "读书", "看书"], "search_fields": fields}
-        client.put("/v1/apps/reader/installation", json={
-            "name": "Reader", "domain": "library", "tables": {"visit": table},
-        }).raise_for_status()
-
-        def write(day, data):
-            response = client.post("/v1/records", json={
-                "domain": "library", "kind": "visit", "entity_id": f"book-{day}", "occurred_at": f"2026-12-{day:02d}",
-                "data": data,
-            })
-            response.raise_for_status()
-            return response.json()["archive_version"]
-
-        def ask(query, **kwargs):
-            result = client.post("/v1/search", json={"query": query, "top_k": 1, **kwargs})
-            result.raise_for_status()
-            return result.json()["structured"]
-
-        write(1, {"books": 80, "notes": 2, "minutes": 56})
-        write(5, {"books": 15, "notes": 1, "minutes": 0})
-        snapshot = write(3, {"books": 5, "notes": 3, "minutes": 8})
-        query = "最近两次阅读一共多少分钟"
-        result = ask(query)
-        assert result["value"] == 8 and result["matched_records"] == 2
-        assert app.state.backend.index.list_audit_logs(limit=1)[0].returned_ids == ["book-5", "book-3"]
-        assert ask("上次看书多少分钟")["value"] == 0
-        assert ask("上次阅读的时候一共多少分钟")["value"] == 0
-        assert ask("上上次看书的阅读时长是多少")["value"] == 8
-        assert ask("2026年12月阅读了多少分钟")["value"] == 64
-        assert ask("最近两次读了几分钟书")["value"] == 8
-        assert ask("上次看了多少分钟")["value"] == 0
-        assert ask("上两次阅读总时长是多少")["value"] == 8
-        assert ask("上次阅读之前的看书是哪天")["matched_records"] == 1
-        assert ask("最近那次在北京阅读是哪天")["reason"] == "uncertain_conditions"
-        assert ask("阅读书籍页数合计多少页")["value"] == 100
-        assert ask("阅读笔记页数合计是多少", end="2026-12-03")["value"] == 5
-        assert ask("阅读总计多少页")["reason"] == "uncertain_conditions"
-        assert ask("最近两次阅读平均多少分钟")["reason"] == "uncertain_conditions"
-        assert ask("本月阅读了几次科幻小说")["reason"] == "uncertain_conditions"
-        assert ask("上次看书是在哪里")["reason"] == "uncertain_conditions"
-        assert ask("最近阅读这本书的日期")["reason"] == "uncertain_conditions"
-        assert ask(query, start="2026-12-05")["reason"] == "insufficient_records"
-        state = app.state.backend
-        gateway = ContinuumMCPGateway(vault=state.vault, index=state.index)
-        mcp = gateway.search(caller="local_trusted", query=query, limit=1)
-        citations = mcp["structured"]["contributors"]
-        assert mcp["count"] == 1 and mcp["structured"]["value"] == 8
-        assert citations[0]["pointers"] == ("/payload/minutes", "/event_type", "/event_time_start")
-        assert state.index.list_audit_logs(limit=1)[0].returned_ids == [row["event_id"] for row in citations]
-        write(6, {"books": 1})
-        assert ask(query)["reason"] == "missing_evidence"
-        assert ask(query, version=snapshot)["value"] == 8
-        assert ask("阅读时长总计多少分钟")["reason"] == "range_too_large"
-
-
 def test_installed_fields_and_local_ids_are_scoped_per_domain(tmp_path):
     seen = []
 
@@ -177,12 +66,15 @@ def test_installed_fields_and_local_ids_are_scoped_per_domain(tmp_path):
 
         def complete_json(self, messages, schema, *, max_tokens):
             prompt = json.loads(messages[-1]["content"])
-            if "aggregation" in prompt:
-                return {"operation": "sum", "quote": "合计"}
-            seen.append(prompt["views"])
-            field, = prompt["fields"]
-            return {"mode": "sum", "view": prompt["views"][0], "dates": [], "order": "all", "filters": [],
-                    "measure": {"field": field, "member": "", "quote": "金额", "grouping": ""}}
+            tables = list(prompt["tables"])
+            seen.append(tables)
+            table_id = tables[0]
+            field = next(iter(prompt["tables"][table_id]["fields"]))
+            return {
+                "mode": "sum", "table": table_id, "dates": [], "order": "all", "take": 1, "offset": 0,
+                "evidence": "", "summary_contains": "", "filters": [], "measure": field,
+                "operands": [], "report": None, "topic": "", "clarification": "",
+            }
 
     def backend():
         return create_backend_app(tmp_path, admin_token="test-admin", search_model=Model(), enable_semantic_search=False)
