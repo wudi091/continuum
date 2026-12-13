@@ -69,6 +69,7 @@ from continuum.index.sqlite_index import SQLiteReadIndex
 from continuum.inference.devices import Device
 from continuum.mcp_server.gateway import ALL_MCP_TOOL_NAMES, ContinuumMCPGateway
 from continuum.records import RecordWriter
+from continuum.retrieval.event_interval import DayDifference
 from continuum.retrieval.intent_reader import SearchIntentReader, SearchModel
 from continuum.retrieval.record_search import lookup_records
 from continuum.retrieval.report_intent import expand_followup, report_dimension
@@ -2393,34 +2394,44 @@ def create_backend_app(
 
     def search_structured_records(
         req: SearchRequest, client: AppClientRecord, fields: dict[str, EvidenceField], roles: list[RecordRole], version: int,
-        candidates: list[StructuredQuery] | None = None,
+        candidates: list[StructuredQuery] | DayDifference | None = None,
     ) -> dict[str, Any] | None:
         started = time.perf_counter()
-        reason = "unsupported"
+        structured: dict[str, Any] = {"operation": "unresolved", "reason": "unsupported"}
         try:
             zone = search_timezone(req.timezone)
             bounds = search_range(req.start, req.end, zone)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         search_plan: dict[str, Any] = {"topic": req.query, "timezone": zone.key, "evidence": req.evidence}
+        results: list[dict[str, Any]] = []
+        redacted_total = 0
         plan = None
-        if candidates:
+        if isinstance(candidates, DayDifference):
+            search_plan, structured, matches, _ = candidates.execute(
+                state.index, req.query, bounds, roles, req.evidence, version, client.max_privacy_level,
+            )
+            roles = search_plan["roles"]
+            for operand, event in matches[:req.top_k]:
+                row, redacted = _serialize_record(event, client)
+                if project := operand.projector(fields):
+                    row.update(project(row))
+                results.append(row)
+                redacted_total += redacted
+        elif candidates:
             if len(candidates) == 1 and candidates[0].mode != "clarify":
                 plan, = candidates
             else:
-                reason = "ambiguous_table" if len(candidates) > 1 else "uncertain_conditions"
+                structured["reason"] = "ambiguous_table" if len(candidates) > 1 else "uncertain_conditions"
                 search_plan.update(intent_source=candidates[0].source, table_choices=table_choices(candidates))
         else:
             try:
                 plan = planner.plan(req.query, fields, zone)
             except PlanningUnavailable as exc:
-                reason = exc.reason
+                structured["reason"] = exc.reason
         if plan == "search":
             return None
 
-        results: list[dict[str, Any]] = []
-        structured: dict[str, Any] = {"operation": "unresolved", "reason": reason}
-        redacted_total = 0
         if plan is not None:
             selection, search_plan = plan.selection(req.query, zone, bounds, roles, req.evidence)
             roles = selection["roles"]
@@ -2464,14 +2475,22 @@ def create_backend_app(
         eff_roles = _parse_roles(req.roles) if req.roles is not None else [RecordRole.FACT, RecordRole.ENTITY]
         target_ver = req.version if req.version is not None else state.index.get_active_version()
 
-        if not req.lexical_only and not req.kind and req.roles is None and req.evidence in (None, "any"):
-            question = req.query
-            if req.previous_query and (req.report_sources or report_dimension(req.previous_query)):
-                try:
+        if not req.lexical_only:
+            can_report = not req.kind and req.roles is None and req.evidence in (None, "any")
+            question, candidates = req.query, []
+            try:
+                if can_report and req.previous_query and (req.report_sources or report_dimension(req.previous_query)):
                     question = expand_followup(req.query, req.previous_query, search_timezone(req.timezone))
-                except ValueError as exc:
-                    raise HTTPException(status_code=422, detail=str(exc)) from exc
-            dimension = report_dimension(question, lambda: state.index.list_table_schemas(eff_domains))
+                # Explicit grouping wins. A fully bound event query wins over a guessed dimension
+                # such as the table title in "上次的阅读到现在过了多久".
+                dimension = report_dimension(question) if can_report else None
+                if not dimension:
+                    candidates = table_query_candidates(state.index, req.query, eff_domains, req.kind, req.timezone,
+                                                        state.get_retrieval_models)
+                    if can_report and isinstance(candidates, list) and all(p.mode == "clarify" for p in candidates):
+                        dimension = report_dimension(question, lambda: state.index.list_table_schemas(eff_domains))
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
             if dimension:
                 sources = {} if req.previous_query and question == req.query else req.report_sources
                 req = req.model_copy(update={"query": question, "report_sources": sources})
@@ -2484,12 +2503,6 @@ def create_backend_app(
                 except ValueError as exc:
                     raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-        if not req.lexical_only:
-            try:
-                candidates = table_query_candidates(state.index, req.query, eff_domains, req.kind, req.timezone,
-                                                    state.get_retrieval_models)
-            except ValueError as exc:
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
             if candidates:
                 return search_structured_records(req, client, field_catalogue, eff_roles, target_ver, candidates)
 

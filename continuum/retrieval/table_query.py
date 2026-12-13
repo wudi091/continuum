@@ -2,6 +2,7 @@
 
 import re
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime
 from functools import lru_cache, partial
 from typing import Any
@@ -10,6 +11,7 @@ from unicodedata import normalize
 from continuum.domain.table_schema import RegisteredTable
 from continuum.index.sqlite_index import SQLiteReadIndex
 from continuum.retrieval.calendar import calendar_mentions, resolve_calendar, search_timezone
+from continuum.retrieval.event_interval import DAY_MEASURE, DayDifference, interval_operands
 from continuum.retrieval.opengym_evidence import opengym_view
 from continuum.retrieval.structured_evidence import _integer
 from continuum.retrieval.structured_query import StructuredQuery
@@ -26,10 +28,15 @@ _ORDER = re.compile(
     rf"|(?P<count>(?<!哪)(?:多少|几){_UNIT}|次数|总数)"
 )
 _UNSUPPORTED = re.compile("没|不是|除了|排除|不要|比较|相比|对比|分别按|还是|或者|是否|之前的|之后的|取消|计划")
+_REQUEST_VERB = re.compile(
+    r"(?:能不能|能否|能|可以|可否)?(?:帮忙|帮我|给我|替我)?"
+    r"(?:[找翻调查列]出来?|[找翻调查看算]一下|看一眼|看看|查查|算算)(?:吗|么|吧)?"
+)
+_PREFACE = re.compile(r"^(?:请问|请|麻烦|我?想知道)?(?:(?:能不能|能否|能|可以|可否)?把|" + _REQUEST_VERB.pattern + ")?")
 _REQUEST = re.compile(
-    r"请问|请|帮我|给我|我想知道|我想|告诉我|查一下|查查|查询|查|看一下|看看|查看|看|列出|显示|"
+    r"请问|请|麻烦|帮我|给我|我想知道|我想|告诉我|查询|查|查看|看|显示|"
     r"什么时候|啥时候|什么时间|哪个时间|哪一天|哪天|哪日|几月几号|几号|几点钟?|何时|日期|时间|"
-    r"哪些|哪个|什么|啥|内容|明细|详情|记录|日志|档案|动作|我|的|在|是|了|过|都|呢|啊|呀|和|以及|还有"
+    r"哪些|哪个|什么|啥|内容|明细|详情|情况|记录|日志|档案|动作|我|的|在|是|了|过|都|呢|啊|呀|和|以及|还有"
 )
 
 
@@ -93,11 +100,18 @@ def _compile(
     orders = list(_ORDER.finditer(text))
     if not windows and text == "打卡":
         return None
-    if len(windows) > 1 or len(terms) > 1 or len(orders) > 1 or _UNSUPPORTED.search(text):
+    # A count of records cannot answer a question about days or items within each record.
+    item_count = any(order["count"] and order[0].endswith(("个", "项")) and
+                     not text.startswith(("打卡", "记录", "日志", "档案"), order.end()) for order in orders)
+    if (len(windows) > 1 or len(terms) > 1 or len(orders) > 1 or _UNSUPPORTED.search(text)
+            or DAY_MEASURE.search(text) or item_count):
         return StructuredQuery("clarify", domain, kind, windows, "all", (), view=view, source="schema")
 
     explicit, take, offset = _operation(orders[0]) if orders else (None, 1, 0)
-    residual = _REQUEST.sub("", _ORDER.sub("", text).replace("打卡", ""))
+    residual = _ORDER.sub("", text).replace("去打卡", "").replace("打卡", "")
+    if explicit == "count":
+        residual = re.sub(r"总共|一共|总计|合计|共|有|是多少", "", residual)
+    residual = _REQUEST.sub("", _REQUEST_VERB.sub("", residual))
     operation = explicit or ("list" if windows or "记录" in text else None)
     source = "schema"
     if residual or not operation:
@@ -121,15 +135,47 @@ def _compile(
 
 def table_query_candidates(
     index: SQLiteReadIndex, question: str, domains: list[str] | None, kind: str | None, timezone_name: str,
-    get_models: Callable[[], tuple[Any, Any]] | None = None,
-) -> list[StructuredQuery]:
+    get_models: Callable[[], tuple[Any, Any]] | None = None, *, now: datetime | None = None,
+) -> list[StructuredQuery] | DayDifference:
     text = _compact(question)
     if len(text) < 4 and not _ORDER.search(text):
         return []
     tables = index.list_table_schemas(domains, kind=kind)
+    if not tables:
+        return []
+    zone = search_timezone(timezone_name)
+    now = now.astimezone(zone) if now else datetime.now(zone)
+    resolve = partial(resolve_calendar, zone=zone, now=now)
+    select = partial(_candidates, tables=tables, scoped=bool(domains or kind), resolve=resolve, get_models=get_models)
+    text = _PREFACE.sub("", text)
+    text = re.sub(r"(?:离|距离?)(?:今天|现在)(?=最近)", "", text)
+    interval = interval_operands(text, _ORDER)
+    if interval is None:
+        return select(text)
+
+    # Each endpoint must bind independently to exactly one authorized, ordered selection.
+    relation, operands = interval
+    choices = [select(operand) for operand in operands]
+    plans = [group[0] for group in choices if len(group) == 1]
+    if len(plans) == len(operands) and all(p.mode == "list" and p.order != "all" for p in plans):
+        first = plans[0]
+        if relation == "gap" and len(plans) == 1 and first.take == 2:
+            plans = [replace(first, take=1, offset=i) for i in range(2)]
+        # "本月几天没打卡" can mean a count of missed days, not time since the last event.
+        if relation == "absence" and first.windows:
+            return [replace(first, mode="clarify")]
+        if len(plans) == (2 if relation == "gap" else 1) and all(p.take == 1 for p in plans):
+            return DayDifference(tuple(plans), now)
+    # Never answer just one half of a comparison, even if only one table is visible.
+    return [replace(plan, mode="clarify") for plan in select(text)]
+
+
+def _candidates(
+    text: str, *, tables: list[RegisteredTable], scoped: bool, resolve: Callable, get_models: Callable | None,
+) -> list[StructuredQuery]:
     bindings = []
     longest = 0
-    implicit = len(tables) == 1 and (domains or kind) and _ORDER.search(text)
+    implicit = len(tables) == 1 and scoped and _ORDER.search(text)
     for table in tables:
         view = table_view(table)
         definition = table.definition
@@ -146,7 +192,7 @@ def table_query_candidates(
         bindings.append((table, view, pattern, names))
     if not bindings:
         return []
-    mentions = calendar_mentions(text, partial(resolve_calendar, zone=search_timezone(timezone_name)))
+    mentions = calendar_mentions(text, resolve)
     windows = tuple((date.start, date.end) for date in mentions)
     for date in reversed(mentions):
         text = text[:date.offset] + text[date.end_offset:]

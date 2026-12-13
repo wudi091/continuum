@@ -16,6 +16,7 @@ from continuum.index.sqlite_index import SQLiteReadIndex
 from continuum.domain.table_schema import EvidenceState
 from continuum.records import RecordWriter
 from continuum.retrieval.calendar import search_range, search_timezone
+from continuum.retrieval.event_interval import DayDifference
 from continuum.retrieval.intent_reader import SearchIntentReader
 from continuum.retrieval.record_search import lookup_records
 from continuum.retrieval.table_query import table_choices, table_query_candidates
@@ -202,7 +203,14 @@ class ContinuumMCPGateway:
         candidates = table_query_candidates(self.index, query or "", eff_domains, kind, timezone_name,
                                             lambda: (self.embedder, self.reranker))
         structured = None
-        if candidates and (len(candidates) > 1 or candidates[0].mode == "clarify"):
+        if isinstance(candidates, DayDifference):
+            zone = search_timezone(timezone_name)
+            search_plan, structured, pairs, blocked_count = candidates.execute(
+                self.index, query, search_range(start, end, zone), default_roles, evidence, target_ver, priv_floor,
+                tags=tags, count_redactions=True,
+            )
+            mode, matched = "structured", [(event, None) for _, event in pairs[:clamped_limit]]
+        elif candidates and (len(candidates) > 1 or candidates[0].mode == "clarify"):
             mode, matched, blocked_count = "structured", [], 0
             structured = dict(operation="unresolved", reason="ambiguous_table" if len(candidates) > 1 else "uncertain_conditions")
             search_plan = dict(topic=query, timezone=timezone_name, evidence=evidence, intent_source=candidates[0].source,
@@ -247,6 +255,8 @@ class ContinuumMCPGateway:
 
         total_redacted = blocked_count + field_redactions
         returned_ids = [ev.event_id for ev, _ in matched]
+        if structured and structured.get("contributors"):
+            returned_ids = [row["event_id"] for row in structured["contributors"]]
         self.index.record_audit(
             caller=caller,
             tool_name="search",

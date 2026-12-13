@@ -13,7 +13,8 @@ Operation = Literal["latest", "earliest", "list", "count", "other"]
 def _ordered_examples(*orders: str) -> tuple[str, ...]:
     # Counterfactual pairs keep location, tense and politeness from determining direction.
     frames = ("{}打卡", "{}我去打卡是在哪天", "我{}打卡是几点", "查一下{}打卡记录",
-              "{}去打卡都干了啥呀", "打卡{}的具体时间", "请把{}的打卡给我看看")
+              "{}去打卡都干了啥呀", "打卡{}的具体时间", "请把{}的打卡给我看看",
+              "还记得{}打卡做了什么吗", "打卡记录里{}的那条")
     return tuple(frame.format(order) for order in orders for frame in frames)
 
 

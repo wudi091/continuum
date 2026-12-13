@@ -188,6 +188,20 @@ function orderText({ order, take = 1, offset = 0 }) {
   return `按发生时间取${descending ? "最近" : "最早"}${take === 1 ? "一" : take}条`;
 }
 
+function renderInterval({ structured: answer, search_plan: plan, results }) {
+  if (answer.reason === "imprecise_date") {
+    $("run-status").textContent = "记录只精确到月份，无法计算相隔天数";
+  } else if (!Number.isInteger(answer.value)) {
+    $("run-status").textContent = answer.matched_records
+      ? "只找到一条符合条件的记录，需要两条不同的记录才能计算间隔"
+      : "当前条件下没有可用于计算的记录";
+  } else {
+    const label = plan.as_of ? "距今" : "相隔";
+    const subject = plan.as_of ? recordName(results[0]) + " · " : "";
+    $("run-status").textContent = `${subject}${label} ${answer.value} 个自然日 · ${answer.start} 至 ${answer.end}`;
+  }
+}
+
 function renderPlan(body, result) {
   const plan = result.search_plan;
   if (!plan) return;
@@ -197,6 +211,12 @@ function renderPlan(body, result) {
   const summary = plan.summary_contains ? `摘要包含“${plan.summary_contains}”` : "";
   $("plan-line").textContent = [scope, dates || plan.date_expression || (plan.unresolved_time ? "日期待确认" : "时间不限"),
     status || "状态不限", summary].filter(Boolean).join(" / ");
+  const other = plan.compare_with;
+  if (other) {
+    const selections = [plan, other].map(p => [labelDomain(p.domain), p.kind, p.summary_contains,
+      orderText(p), p.date_expression || p.date_windows.map(rangeText).join("、")].filter(Boolean).join(" / "));
+    $("plan-line").textContent = selections.join(" 与 ") + " / " + (status || "状态不限");
+  }
   const example = demo && !body.version && !body.start && !body.end && !body.evidence && !body.lexical_only &&
     presets.find((item) => item.query === body.query && item.domain === body.domains?.[0]);
   const actual = new Set(result.results.map((row) => row.entity_id));
@@ -208,6 +228,9 @@ function renderPlan(body, result) {
     ["检索主题", plan.topic], ["检索方式", modes.get(result.mode)], ["档案快照", "v" + result.archive_version],
     ["问题解析", body.lexical_only ? "手动选择关键词" : intentSources.get(plan.intent_source)],
     ["记录表", plan.kind], ["排序依据", orderText(plan)], ["主题条件", summary],
+    ["对照记录", other && [labelDomain(other.domain), other.kind, orderText(other),
+      other.summary_contains && `摘要包含“${other.summary_contains}”`, intentSources.get(other.intent_source)].filter(Boolean).join(" / ")],
+    ["计算基准日", plan.as_of],
     ["事件日期", plan.date_expression || dates], ["时区", plan.timezone],
     ["状态来源", modesHint.get(plan.evidence_source)], ["识别依据", plan.evidence_phrase], ["档案条件", filters],
     ["日期说明", plan.unresolved_time ? "有日期未能解析，可手动选择时间。" : ""],
@@ -584,7 +607,9 @@ async function runSearch(body) {
     }
     renderPlan(body, result);
     renderHits(result);
-    if (answer?.operation === "report") {
+    if (answer?.operation === "days") {
+      renderInterval(result);
+    } else if (answer?.operation === "report") {
       $("result-context").textContent = result.search_plan.topic;
       renderReport(answer, result.results.length);
     } else if (answer?.reason === "report") {
