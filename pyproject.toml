@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "continuum"
 version = "0.1.0rc4"
-description = "Local-first bi-temporal personal event engine and ComfyUI-inspired DAG review core"
+description = "Cross-platform, local-first, bi-temporal personal data layer and AI backend engine"
 requires-python = ">=3.11"
 dependencies = [
     "filelock>=3.18.0",
@@ -24,9 +24,6 @@ local-llm = [
 ]
 media = [
     "Pillow>=10.0.0",
-]
-pg = [
-    "psycopg[binary]>=3.2.0",
 ]
 api = [
     "argon2-cffi>=23.1.0",
@@ -50,7 +47,7 @@ include = ["continuum*"]
 namespaces = false
 
 [tool.setuptools.package-data]
-"continuum.api" = ["static/*.html", "static/admin/*.html", "static/admin/assets/*.js", "static/admin/assets/*.css", "static/sdk/*.js"]
+"continuum.api" = ["static/admin/*.html", "static/admin/assets/*.js", "static/admin/assets/*.css", "static/sdk/*.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

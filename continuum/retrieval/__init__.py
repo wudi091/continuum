@@ -1,3 +1,2 @@
-from continuum.retrieval.query_compiler import QueryCompiler
+"""Structured, semantic, and calendar retrieval primitives for Continuum."""
 
-__all__ = ["QueryCompiler"]

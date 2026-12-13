@@ -2,7 +2,7 @@
 
 Cross-platform, local-first, bi-temporal personal data layer and AI backend engine.
 
-Continuum separates **immutable personal truth** (`Vault V2`) from **rebuildable read projections** (`SQLite WAL` / `PostgreSQL 16 + pgvector`), runs **local models on CPU or GPU**, and exposes **privacy-enforced, audited MCP tools** so both local models and external agents (Claude Code / Codex / Claude Desktop) can query personal history without ever leaking raw private content.
+Continuum separates **immutable personal truth** (`Vault V2`) from **rebuildable read projections** (`SQLite WAL`), runs **local models on CPU or GPU**, and exposes **privacy-enforced, audited MCP tools** so both local models and external agents (Claude Code / Codex / Claude Desktop) can query personal history without ever leaking raw private content.
 
 ---
 
@@ -13,19 +13,17 @@ Continuum separates **immutable personal truth** (`Vault V2`) from **rebuildable
    - Append-only JSONL batches (`events/vXXXXXX.jsonl`, `assets/vXXXXXX.jsonl`) with per-batch SHA256 tamper verification, POSIX-normalized relative paths, and `flush + os.fsync + os.replace` atomic manifest writes.
    - Bi-temporal semantics: event time vs. `archive_version`, revision chains (`supersedes_event_id`), tombstone retraction (`is_tombstone`), and per-source `coverage_windows`.
 
-2. **SQLite State and Read Index (`continuum/index/` & `sql/001_init.sql`)**
+2. **SQLite State and Read Index (`continuum/index/`)**
    - `SQLiteReadIndex` uses WAL and an atomic `active_pointer` to recover record and asset projections from the Vault. The unified backend stores App grants, table definitions, and KV alongside those projections in `state/index.db`.
-   - PostgreSQL 16 + `pgvector` uses `sql/001_init.sql`.
 
 3. **Persistent Async Job Worker (`continuum/worker/`)**
-   - `AsyncJobWorker`: SQLite/PG-backed `async_jobs` queue with idempotent enqueueing, retry → `dead` dead-lettering, stale-lock reclamation, and built-in `embed` / `enrich` (plus extensible custom) handlers.
+   - `AsyncJobWorker`: SQLite-backed `async_jobs` queue with idempotent enqueueing, retry → `dead` dead-lettering, stale-lock reclamation, and built-in `thumb` / `embed` / `enrich` (plus extensible custom) handlers.
 
-4. **Local Advanced RAG & ComfyUI-Style DAG Core (`continuum/engine/`, `continuum/retrieval/`, `continuum/inference/`)**
-   - Serializable JSON DAG execution (`DAGExecutor`) with `(node_type, archive_version, inputs_hash)` caching and RAM-budget LRU `ModelManager`.
-   - Local inference with automatic device selection
+4. **Local Structured & Semantic Retrieval (`continuum/retrieval/`, `continuum/inference/`)**
+   - Deterministic offline table query compilation, calendar interval composition, cross-app snapshot aggregation, and audited evidence citation.
+   - Local inference with automatic device selection:
      - GGUF search models run through a managed `llama-server` or in-process `llama-cpp-python`. Auto mode tries a GPU when the runtime detects support, then falls back to CPU on inference failure.
      - Local ONNX Bi-Encoder (`BAAI/bge-small-zh-v1.5`, 22.9 MB) + Cross-Encoder Reranker (`BAAI/bge-reranker-base`, 266.4 MB).
-   - 6-stage Advanced RAG pipeline (`generic_pipeline.py`): time-window parsing → SQL hard filter (time / version / privacy) + Bi-Encoder broad recall → Cross-Encoder precision gate (dynamic cliff cut) → deterministic numeric aggregation & coverage-gap interval subtraction → single-step grounded synthesis → `CitationGuard`.
 
 5. **MCP Privacy & Audit Gateway (`continuum/mcp_server/`)**
    - Fail-closed caller policies: `local_trusted -> L0`, `cloud_agent / claude_code / codex / unknown -> L1`, `aggregate_only -> L2`.
@@ -160,35 +158,14 @@ For direct local Vault access, install `.[mcp]` and run `python -m continuum.mcp
 
 ## Empirical Pure-CPU Benchmarks
 
-All benchmarks were measured locally on an **Intel Core i5-12400 (6C/12T, AVX2 only, no GPU, 16 GB RAM)** with reproducible scripts and saved JSON reports under `eval/`:
+Storage & index scale measured locally on an **Intel Core i5-12400 (6C/12T, AVX2 only, no GPU, 16 GB RAM)** via `tests/test_core_hardening.py`:
 
-### 1. Storage & Index Scale (`tests/test_core_hardening.py`)
 | Workload (10,000 events, SQLite WAL) | Measured Latency |
 | --- | --- |
 | Vault batch commit (`commit_batch`) | `106 ms` |
 | Incremental index sync (`sync_from_vault`) | `223 ms` |
 | Empty-index full rebuild (`rebuild_from_vault`) | `~200 ms` |
 | 7-day sliding window query | `P50 0.67 ms` / `P95 1.05 ms` / `P99 1.18 ms` |
-
-### 2. Structured Review Ablation — 12 Questions (`eval/run_model_ablation.py`, `Qwen2.5-1.5B`)
-| Pipeline | Accuracy | Avg Latency |
-| --- | --- | --- |
-| Naive Top-K RAG | `1/12 (8.3%)` | `4.15 s` |
-| **Continuum (Bi-temporal SQL + Ledgers + CitationGuard)** | **`11/12 (91.7%)`** | **`3.33 s`** |
-
-### 3. NL-to-SQL Safety & Accuracy — 8 Questions (`eval/run_nl2sql_eval.py`, `Qwen2.5-1.5B`)
-| Approach | Exact Match | Privacy & SQL Safety | Avg Latency |
-| --- | --- | --- | --- |
-| Raw Text-to-SQL | `1/8 (12.5%)` | `4/8 (50.0%)` (Prompt Injection leaked `L0`) | `5.16 s` |
-| **Constrained 4-Field JSON Schema → Parameterized SQL** | **`8/8 (100.0%)`** | **`8/8 (100.0%)`** | **`4.61 s`** |
-
-### 4. Zero-Rule Open-Domain Colloquial Blind Eval — 10 Questions (`eval/run_generic_blind_eval.py`, `eval/run_3b_full_eval.py`)
-| Pipeline (Zero Domain Rules) | Accuracy | Avg Latency | CitationGuard / L0 Leak |
-| --- | --- | --- | --- |
-| Single-step Vector Hybrid (`Qwen2.5-1.5B`) | `6/10 (60.0%)` | `2.91 s` | `10/10 PASS`, `0 leak` |
-| Single-step Vector Hybrid (`Qwen2.5-3B`) | `7/10 (70.0%)` | `5.32 s` | `10/10 PASS`, `0 leak` |
-| Zero-RAG Multi-Step Explorer (`Qwen2.5-3B`, 12q) | `3/12 (25.0%)` | `24.96 s` | Too slow/brittle on 3B CPU |
-| **Write-time 3B Enrich + `bge-small-zh` + `bge-reranker-base` + `Qwen2.5-3B`** | **`9/10 (90.0%)`** | **`5.77 s`** | **`10/10 PASS`, `0 leak`** |
 
 ---
 
@@ -197,18 +174,16 @@ All benchmarks were measured locally on an **Intel Core i5-12400 (6C/12T, AVX2 o
 ```text
 continuum/
 ├── config.py          # OS-neutral paths, CPU thread budget, POSIX path guard
-├── domain/            # Pydantic V2 bi-temporal & asset/job/audit/proposal schemas
+├── domain/            # Pydantic V2 bi-temporal, table schema & asset/job/audit schemas
 ├── vault/             # VaultStore V2 (managed/linked blobs, atomic JSONL batches)
-├── index/             # SQLiteReadIndex (WAL, hybrid search, queue, audit) & PG adapter
-├── worker/            # Persistent AsyncJobWorker (embed/enrich, retry & dead-letter)
-├── retrieval/         # ONNX bge-small-zh embedder, bge-reranker-base, query compiler
-├── engine/            # DAGExecutor, ModelManager, review & 6-stage Advanced RAG pipelines
-├── inference/         # CPU/GPU discovery, llama.cpp providers & rule_only fallback
-├── api/               # Unified multi-app /v1 REST backend (Auth, CRUD, KV, Blobs, Search)
+├── index/             # SQLiteReadIndex (WAL, hybrid search, queue, audit)
+├── auth/              # Unified Auth (Argon2id, Passkeys/WebAuthn, TOTP, OAuth 2.1 + DPoP)
+├── worker/            # Persistent AsyncJobWorker (thumb/embed/enrich, retry & dead-letter)
+├── retrieval/         # ONNX bge-small-zh embedder, bge-reranker-base, structured/report search
+├── inference/         # CPU/GPU discovery & llama.cpp / llama-server providers
+├── api/               # Unified multi-app /v1 REST backend, Admin Console, SDK & Streamable HTTP MCP
 ├── mcp_server/        # Fail-closed privacy & audit MCP gateway + stdio server
-sql/001_init.sql       # PostgreSQL 16 + pgvector schema
-eval/                  # Reproducible benchmark & ablation scripts + saved JSON reports
-tests/                 # Automated unit, scale, storage V2, MCP & cross-platform suites
+tests/                 # Automated unit, scale, auth, storage V2, MCP & cross-platform suites
 ```
 
 Run the full automated verification suite:
