@@ -198,6 +198,7 @@ def test_search_excludes_matching_records_and_sums_named_exercise_before_top_k(t
 
         summed = ask(aggregate, top_k=1)
         assert summed["structured"]["value"] == 10
+        assert "杠铃平板卧推" in summed["answer"] and "10 组" in summed["answer"]
         assert summed["structured"]["matched_records"] == 2
         assert [row["entity_id"] for row in summed["results"]] == ["push-2"]
         assert summed["results"][0]["measure"]["value"] == 5
@@ -308,6 +309,8 @@ def test_ordered_lookup_uses_registered_views_while_model_busy(tmp_path, fixed_e
             assert ask("什么时候买的弹力带")["search_fallback"] == "timeout"
             assert ask("护腕放在哪里")["search_fallback"] == "busy"
             assert ask("上次没练什么")["structured"]["reason"] == "uncertain_conditions"
+            assert ask("上次健身之前做了什么")["structured"]["reason"] == "uncertain_conditions"
+            assert ask("上次健身之前的健身是哪天")["results"][0]["entity_id"] == "backfill"
             assert ask("最近一次练腿是几号")["results"][0]["entity_id"] == "older"
             assert ask("离今天最近的一回训练能找出来吗")["results"][0]["entity_id"] == "latest"
             assert ask("这个月锻炼的情况能给我看看吗")["count"] == 3
@@ -321,10 +324,19 @@ def test_ordered_lookup_uses_registered_views_while_model_busy(tmp_path, fixed_e
             muscle = ask("想知道我最近一次锻炼的是哪块肌肉")
             assert muscle["search_plan"]["summary_aspect"] == "肌肉" and muscle["results"][0]["entity_id"] == "latest"
             assert ask("上回练了几个动作")["structured"]["value"] == 2
+            assert ask("最近一次训练有几项动作")["structured"]["value"] == 2
+            assert ask("本周一共训练了几次")["structured"]["value"] == 1
+            assert ask("本周一的训练次数")["structured"]["value"] == 0
+            assert ask("12月8日凌晨训练几次")["structured"]["value"] == 1
+            morning = ask("12月8日上午训练几次")
+            assert morning["structured"]["value"] == 0 and "06:00 至 11:59" in morning["answer"]
+            assert ask("12月8日到12月1日训练几次")["structured"]["reason"] == "uncertain_conditions"
             sets = ask("上次训练实际完成了几组")["structured"]
             assert sets["value"] == 4 and sets["unit"] == "组"
             assert "/data/value/entries" in sets["contributors"][0]["pointers"]
-            assert ask("最近两次训练一共做了几组")["structured"]["reason"] == "missing_evidence"
+            incomplete_sets = ask("最近两次训练一共做了几组")
+            assert incomplete_sets["structured"]["reason"] == "missing_evidence"
+            assert "缺少" in incomplete_sets["answer"] and "4 组" not in incomplete_sets["answer"]
             for incomplete in ("我上次练这个动作是什么时候", "上次练腿做了几组", "上次卧推练了几组"):
                 assert ask(incomplete)["structured"]["reason"] == "uncertain_conditions"
             assert "计量单位" in ask("一周前做了几组卧推")["search_plan"]["table_choices"][0]["clarification"]
@@ -336,7 +348,9 @@ def test_ordered_lookup_uses_registered_views_while_model_busy(tmp_path, fixed_e
             assert ask(interval, start="2026-12-06")["structured"]["value"] is None
             assert ask(interval, roles=["entity"])["structured"]["matched_records"] == 0
             assert ask(interval, evidence="cancelled")["structured"]["matched_records"] == 0
-            pair = ask(interval, top_k=1)
+            pair = ask(interval, top_k=1, include_trace=True)
+            assert pair["trace"]["reads"] == [1, 1]
+            assert all(part in pair["answer"] for part in ("12月8日", "12月5日", "相隔 3 天"))
             assert pair["roles"] == ["fact"]
             assert pair["count"] == 1 and pair["results"][0]["completed_sets"] == 4
             assert pair["structured"]["value"] == 3 and pair["structured"]["unit"] == "自然日"
@@ -348,10 +362,20 @@ def test_ordered_lookup_uses_registered_views_while_model_busy(tmp_path, fixed_e
             assert ask("倒数第三次训练")["results"][0]["entity_id"] == "older"
             assert ask("第二次训练")["results"][0]["entity_id"] == "backfill"
             assert [r["entity_id"] for r in ask("最近两次训练")["results"]] == ["latest", "backfill"]
-            count = ask("2026年12月练了几次", top_k=1)
+            preview = ask("最近两次训练", top_k=1, include_trace=True)
+            assert preview["count"] == 1 and preview["structured"]["matched_records"] == 2
+            assert preview["trace"]["reads"] == [1] and preview["trace"]["available"] == 3
+            assert "找到" in preview["answer"] and "2 条" in preview["answer"]
+            assert ask("最近五次训练", top_k=1)["structured"]["matched_records"] == 3
+            count = ask("2026年12月练了几次", top_k=1, include_trace=True)
+            assert count["trace"]["available"] == 3 and count["trace"]["reads"] == [1]
             assert count["structured"]["value"] == 3 and count["count"] == 1
+            assert "2026年12月" in count["answer"] and "3 条训练记录" in count["answer"]
             assert ask("训练次数", version=first)["structured"]["value"] == 1
             result = ask()
+            assert "trace" not in result
+            assert all(part in result["answer"] for part in ("12月8日 00:09", "latest", "2 个动作", "4 组"))
+            assert "private" not in result["answer"] and "动作编号 c" not in result["answer"]
             assert result["mode"] == "structured" and "search_fallback" not in result
             assert result["search_plan"]["intent_source"] == "schema" and result["roles"] == ["fact"]
             row, = result["results"]
@@ -372,6 +396,7 @@ def test_ordered_lookup_uses_registered_views_while_model_busy(tmp_path, fixed_e
             gateway = ContinuumMCPGateway(vault=state.vault, index=state.index)
             mcp = gateway.search(caller="cloud_agent", query=question, timezone_name="Asia/Shanghai")
             assert mcp["search_plan"] == result["search_plan"]
+            assert mcp["answer"] == result["answer"]
             assert mcp["results"][0]["entity_id"] == "latest" and mcp["redacted_count"] == 1
             assert gateway.search(caller="cloud_agent", query="训练次数", limit=1)["structured"]["value"] == 3
             assert gateway.search(caller="cloud_agent", query="最近两次训练")["count"] == 2
@@ -381,6 +406,7 @@ def test_ordered_lookup_uses_registered_views_while_model_busy(tmp_path, fixed_e
             assert gap["count"] == 1 and gap["redacted_count"] == 1
             assert gap["structured"]["contributors"] == evidence and gap["structured"]["value"] == 3
             assert gap["search_plan"] == pair["search_plan"]
+            assert gap["answer"] == pair["answer"]
             assert state.index.list_audit_logs(limit=1)[0].returned_ids == [item["event_id"] for item in evidence]
         finally:
             release.set()
@@ -406,24 +432,44 @@ def test_interval_binds_each_table_and_uses_local_dates_before_subtraction(tmp_p
                 "data": {},
             }).raise_for_status()
 
-        def ask(query, **options):
+        def reply(query, **options):
             result = client.post("/v1/search", json={"query": query, "timezone": "Asia/Shanghai", **options})
             result.raise_for_status()
-            return result.json()["structured"]
+            return result.json()
+
+        def ask(query, **options):
+            return reply(query, **options)["structured"]
 
         question = "从上次游泳到上次阅读过去了多久"
-        gap = ask(question)
+        result = reply(question, top_k=1)
+        assert "游泳是在 2026年12月12日" in result["answer"] and "阅读是在 2026年12月13日" in result["answer"]
+        gap = result["structured"]
         assert gap["value"] == 1 and [e["entity_id"] for e in gap["contributors"]] == ["evening", "midnight"]
-        assert ask(question, timezone="UTC")["value"] == 0
+        utc = reply(question, timezone="UTC")
+        assert utc["structured"]["value"] == 0 and "同一天" in utc["answer"]
         assert ask(question, domains=["books"])["reason"] == "uncertain_conditions"
         assert ask("距离上次阅读多少天了")["value"] == 0
+        assert reply("上次阅读是哪天")["results"][0]["entity_id"] == "midnight"
+        assert "星期日" in reply("上次阅读是星期几")["answer"]
+        assert "星期六" in reply("上次阅读是周几", timezone="UTC")["answer"]
+        assert reply("最新一条阅读记录")["results"][0]["entity_id"] == "future"
         assert ask("上回的阅读到现在过了多久")["value"] == 0
         assert ask("本月的游泳有多少次")["value"] == 1
         assert ask("上次游泳到今天隔了几天")["value"] == 1
-        assert ask("第一次游泳距今几天")["reason"] == "imprecise_date"
+        month = reply("第一次游泳")["answer"]
+        assert "2026年11月" in month and "月1日" not in month
+        imprecise = reply("第一次游泳距今几天")
+        assert imprecise["structured"]["reason"] == "imprecise_date" and "只精确到月份" in imprecise["answer"]
         assert ask("最近两条阅读记录相隔几天")["reason"] == "insufficient_records"
         for query in ("本月有几天没游泳", "最近三次阅读分别隔了几天", "上次游泳花了多久"):
             assert ask(query)["reason"] == "uncertain_conditions"
+        for day in (10, 20):
+            client.post("/v1/records", json={
+                "domain": "books", "kind": "visit", "entity_id": f"nov-{day}",
+                "occurred_at": f"2026-11-{day}", "data": {},
+            }).raise_for_status()
+        assert ask("上月第一次阅读和最后一次阅读相隔几天")["value"] == 10
+        assert ask("从上月第一次阅读到最近一次阅读相隔几天")["value"] == 33
 
 
 def test_offline_event_intents_transfer_across_installed_apps_without_document_ranking(tmp_path, monkeypatch, fixed_event_clock):
@@ -545,6 +591,7 @@ def test_search_warmup_and_timeout_keep_inference_admission_bounded(tmp_path):
             ordinary = ask("有哪些出行安排", domains=None)
             assert mixed_slow.is_set()
             assert ordinary["search_fallback"] == "timeout"
+            assert "暂时无法核实" in ordinary["answer"]
             assert ordinary["results"] == []
             assert ask("这个月练了什么")["structured"]["reason"] == "busy"
         finally:

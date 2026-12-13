@@ -4,7 +4,7 @@ import json
 import re
 from collections.abc import Callable, Sequence
 from datetime import datetime
-from functools import partial
+from functools import lru_cache, partial
 from math import exp
 from typing import Any, Literal, NamedTuple
 
@@ -113,6 +113,12 @@ def plan_record_search(
             return list(dict.fromkeys(selected))[:12]
 
         intent = intent_reader(question, candidates, read_dates)
+        if intent and not intent.dates and len(candidates) == 1:
+            # In a direct question the leading date scopes the interrogative.
+            # Intervening verbs can put it on a different event ("上周订的…").
+            span = candidates[0][0]
+            if question.startswith(span) and re.match(r"\s*有?(?:哪|什么|多少|几)", question[len(span):]):
+                intent = intent.model_copy(update={"dates": [span]})
 
     windows, unresolved = _resolve_windows(question, intent.dates if intent else (), resolve)
     source = "request" if evidence not in (None, "any") else None
@@ -175,16 +181,31 @@ def _relevance_band(hits, reranker):
     return hits
 
 
-def _rank_subject(hits, subject: str, question: str, topic: str, reranker, project):
+def _rank_subject(index, hits, subject: str, question: str, topic: str, reranker, project):
     if not hits:
         return hits
     views = [project(event) if project else {"text_summary": event.text_summary, "payload": event.payload}
              for event, _, _ in hits]
     if not any("text_summary" in view for view in views):
         return hits
-    documents = [f"{view.get('entity_id', '')} {view.get('text_summary', '')} "
-                 f"{' '.join(view.get('tags', ()))} {json.dumps(view.get('payload', {}), ensure_ascii=False)}"
-                 for view in views]
+    @lru_cache(maxsize=64)
+    def state_fields(domain, kind, version):
+        tables = index.list_table_schemas([domain], kind=kind, schema_version=version)
+        return {name for table in tables for rule in table.definition.search_evidence.values() for name in rule}
+
+    documents = []
+    for (event, _, _), view in zip(hits, views, strict=True):
+        payload = view.get("payload", {})
+        entity = view.get("entity_id", "")
+        summary = view.get("text_summary", "")
+        if event.schema_version and summary:
+            # State codes already participate in the SQL predicate. They are not topical evidence.
+            codes = state_fields(event.domain, event.event_type, event.schema_version)
+            if codes:
+                payload = {key: value for key, value in payload.items() if key not in codes}
+                entity = entity if entity in question else ""
+        fields = json.dumps(payload, ensure_ascii=False) if payload else ""
+        documents.append(" ".join(filter(None, (entity, summary, *view.get("tags", ()), fields))))
     fits = reranker.score(subject, documents)
     relevance = reranker.score(question, documents)
     matches = [(event, score, cosine) for (event, _, cosine), fit, score in zip(hits, fits, relevance, strict=True)
@@ -252,7 +273,7 @@ def _search_hybrid(
     index: SQLiteReadIndex, plan: RecordSearchPlan, scopes: dict[str, Any],
     embedder: Any, reranker: Any, limit: int, binding: _KeyBinding | None,
     document_filter: Callable[[list[EventRecord]], list[bool] | None] | None,
-    project: Callable[[EventRecord], dict[str, Any]] | None,
+    project: Callable[[EventRecord], dict[str, Any]] | None, trace: dict | None,
 ) -> list[tuple[EventRecord, float]]:
     windows = plan.date_windows or [SearchDateWindow(start=plan.start, end=plan.end, expression=plan.date_expression)]
     subject = plan._subject if reranker is not None and scopes["max_privacy_level"] < PrivacyLevel.L2_AGGREGATE else ""
@@ -267,11 +288,16 @@ def _search_hybrid(
         interactions = None
     ranking = dict(embedder=embedder, reranker=None if subject else reranker,
                    top_k=max(10, limit) if document_filter or subject else limit, min_rerank_prob=_MIN_RELEVANCE)
+    if trace is not None:
+        ranking["trace"] = trace
+        trace.update(reads=[], recalled=0, reranked=0)
     scoped = {key: value for key, value in scopes.items() if key != "time_windows"}
     combined = []
     for window in windows:
         candidates, _, _ = index.query_records(**{**scoped, "start": window.start, "end": window.end},
                                                sort="occurred_at", limit=-1)
+        if trace is not None:
+            trace["reads"].append(len(candidates))
         groups = (candidates,)
         if binding and len(binding.keys) > 1:
             by_key = {key: [] for key in sorted(binding.keys)}
@@ -282,9 +308,13 @@ def _search_hybrid(
         for group in groups:
             ranked = index.rank_events(topic, group, **ranking)
             if not ranked and plan._question and plan._question != topic:
+                if trace is not None:
+                    trace["retried_question"] = True
                 ranked = index.rank_events(plan._question, group, **ranking)
             if subject:
-                ranked = _rank_subject(ranked, subject, plan._question or topic, topic, reranker, project)
+                if trace is not None:
+                    trace["reranked"] += len(ranked)
+                ranked = _rank_subject(index, ranked, subject, plan._question or topic, topic, reranker, project)
             if interactions:
                 combined.extend(hit for hit in ranked if interactions[1] in project(hit[0]).get("text_summary", ""))
                 continue
@@ -292,12 +322,16 @@ def _search_hybrid(
             if document_filter:
                 selected = _verified_hits(band, document_filter)
                 if selected is not None:
+                    if trace is not None:
+                        trace["verified_documents"] = True
                     combined.extend(selected or _verified_hits(ranked[len(band):], document_filter) or [])
                     continue
             combined.extend(band)
     deduplicated = {}
     for event, score, _ in sorted(combined, key=lambda hit: hit[1], reverse=True):
         deduplicated.setdefault(event.event_id, (event, round(score, 4)))
+    if trace is not None:
+        trace["distinct_hits"] = len(deduplicated)
     return list(deduplicated.values())[:limit]
 
 
@@ -305,7 +339,7 @@ def lookup_records(
     index: SQLiteReadIndex, query: str, *, start: str | None, end: str | None, timezone_name: str,
     evidence: EvidenceState | Literal["any"] | None, reader: SearchIntentReader | None,
     get_models: Callable[[], tuple[Any, Any]] | None, project: Callable[[EventRecord], dict[str, Any]],
-    prefer_literal: bool = False, **scope: Any,
+    prefer_literal: bool = False, trace: dict | None = None, **scope: Any,
 ):
     """Resolve short literal lookups against the same snapshot and grants as semantic retrieval."""
     question = query.strip()
@@ -315,6 +349,8 @@ def lookup_records(
         simple = not calendar_mentions(question, resolve)
     filters = dict(start=start, end=end, timezone_name=timezone_name, evidence=evidence)
     if get_models and reader and (simple or prefer_literal):
+        if trace is not None:
+            trace["literal_probe"] = True
         direct = plan_record_search(query, **filters)
         result = search_records(index, direct, project_record=project, **scope)
         if question and any(question.lower() in project(row).get("text_summary", "").lower()
@@ -324,7 +360,7 @@ def lookup_records(
     plan = plan_record_search(query, **filters, intent_reader=reader)
     embedder, reranker = get_models() if get_models else (None, None)
     return plan, search_records(index, plan, project_record=project, intent_reader=reader,
-                                embedder=embedder, reranker=reranker, **scope)
+                                embedder=embedder, reranker=reranker, trace=trace, **scope)
 
 
 def search_records(
@@ -333,7 +369,7 @@ def search_records(
     embedder: Any = None, reranker: Any = None, kind: str | None = None, tags: list[str] | None = None,
     count_redactions: bool = False, project_record: Callable[[EventRecord], dict[str, Any]] | None = None,
     intent_reader: SearchIntentReader | None = None,
-    match_quotes: dict[str, str] | None = None,
+    match_quotes: dict[str, str] | None = None, trace: dict | None = None,
 ) -> tuple[str, list[tuple[EventRecord, float | None]], int]:
     mode = "hybrid" if plan.topic and embedder is not None else "lexical" if plan.topic else "filter"
     if plan.start and plan.end and plan.start > plan.end:
@@ -346,6 +382,8 @@ def search_records(
     binding = _record_key_binding(plan._keys, project_record)
     if binding:
         scopes["record_filter"] = lambda event: bool(binding.matches(event))
+        if trace is not None:
+            trace["keys"] = sorted(binding.keys)
 
     blocked = 0
     if count_redactions and max_privacy_level > PrivacyLevel.L0_LOCAL_ONLY:
@@ -357,10 +395,12 @@ def search_records(
     if mode == "hybrid":
         verifier = _document_filter(plan, intent_reader, project_record, match_quotes)
         return mode, _search_hybrid(index, plan, scopes, embedder, reranker, limit, binding, verifier,
-                                    project_record), blocked
+                                    project_record, trace), blocked
 
     rows, _, _ = index.query_records(**scopes, q=plan.topic, limit=limit, count_total=False)
     words = tuple(plan.topic.split())
     if not rows and len(words) > 1:
+        if trace is not None:
+            trace["required_terms"] = words
         rows, _, _ = index.query_records(**scopes, required_terms=words, limit=limit, count_total=False)
     return mode, [(event, 1.0 if plan.topic else None) for event in rows], blocked

@@ -80,6 +80,7 @@ class StructuredQuery:
     offset: int = 0
     summary_aspect: str | None = None
     clarification: str = ""
+    table_label: str = ""
 
     def selection(
         self, question: str, zone: ZoneInfo, bounds: tuple[datetime | None, datetime | None],
@@ -105,6 +106,8 @@ class StructuredQuery:
                                          for lo, hi in windows])
         if not windows:
             explanation["date_expression"] = "日期条件没有交集"
+        if self.table_label:
+            explanation["table_label"] = self.table_label
         if self.summary_contains:
             explanation["summary_contains"] = self.summary_contains
         if self.summary_aspect:
@@ -288,12 +291,12 @@ def plan_structured_query(
 def query_structured_records(
     index: SQLiteReadIndex, plan: StructuredQuery, selection: dict[str, Any], privacy: PrivacyLevel,
     limit: int, serialize: Callable[[EventRecord], tuple[dict[str, Any], int]], *,
-    scan_limit: int, project_record: Callable | None = None, count_redactions: bool = False,
+    scan_limit: int, project_record: Callable | None = None, count_redactions: bool = False, trace: dict | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]], int]:
     """Use the same selection, evidence budget and arithmetic for HTTP and MCP."""
-    paged = plan.order == "all" and not plan.filters and plan.measure is None
     scan = bool(plan.filters) or (plan.order == "all" and plan.measure is not None)
-    read_limit = limit if paged else min(limit, plan.take)
+    paged = not scan and plan.measure is None and (plan.order == "all" or plan.take > limit)
+    read_limit = limit if plan.order == "all" else min(limit, plan.take)
     if scan:
         read_limit = scan_limit
     elif plan.measure is not None:
@@ -305,6 +308,10 @@ def query_structured_records(
     events, available, _ = index.query_records(
         **selection, max_privacy_level=privacy, limit=read_limit, count_total=scan or paged or count_blocked,
     )
+    if trace is not None:
+        trace["reads"] = [len(events)]
+        if scan or paged:
+            trace["available"] = available
     if scan and available > read_limit:
         return {"operation": "unresolved", "reason": "range_too_large"}, [], 0
     if plan.measure and plan.order != "all" and plan.take > 1 and len(events) < plan.take:
@@ -313,7 +320,7 @@ def query_structured_records(
         plan, (serialize(event) for event in events), limit, project_record=project_record,
     )
     if paged:
-        answer["matched_records"] = available
+        answer["matched_records"] = available if plan.order == "all" else min(plan.take, max(0, available - plan.offset))
     if plan.mode == "count":
         answer.update(value=available, unit="条")
     if count_blocked:

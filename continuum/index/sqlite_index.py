@@ -2386,6 +2386,7 @@ class SQLiteReadIndex(ReadIndex):
     def rank_events(
         self, query: str, candidates: list[EventRecord], *, embedder: Any, reranker: Any | None = None,
         top_k: int = 4, min_cosine: float = 0.30, min_rerank_prob: float = 0.008,
+        trace: dict | None = None,
     ) -> list[tuple[EventRecord, float, float]]:
         """Rank an already scoped set of visible event revisions."""
         import numpy as np
@@ -2470,6 +2471,8 @@ class SQLiteReadIndex(ReadIndex):
             if cos >= min_cosine or lex >= 2.0:
                 recall_pool.append((ev, rrf, cos))
         recall_pool.sort(key=lambda item: (item[1], item[2]), reverse=True)
+        if trace is not None:
+            trace["recalled"] = trace.get("recalled", 0) + len(recall_pool)
 
         if reranker is None:
             return recall_pool[:top_k]
@@ -2479,6 +2482,8 @@ class SQLiteReadIndex(ReadIndex):
             return []
 
         probs = reranker.score(query, [document(ev) for ev in shortlist])
+        if trace is not None:
+            trace["reranked"] = trace.get("reranked", 0) + len(shortlist)
         paired = sorted(
             [(ev, prob, cos_scores[ev.event_id]) for ev, prob in zip(shortlist, probs)],
             key=lambda x: x[1],

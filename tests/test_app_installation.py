@@ -113,7 +113,7 @@ def test_offline_metrics_bind_units_and_aggregate_before_pagination(tmp_path):
             "minutes": {"description": "阅读时长", "sum_unit": "分钟"},
         }
         table = {"data_schema": {"type": "object", "properties": dict.fromkeys(fields, {"type": "integer"})},
-                 "search_aliases": ["阅读", "看书"], "search_fields": fields}
+                 "search_aliases": ["阅读", "读书", "看书"], "search_fields": fields}
         client.put("/v1/apps/reader/installation", json={
             "name": "Reader", "domain": "library", "tables": {"visit": table},
         }).raise_for_status()
@@ -142,6 +142,11 @@ def test_offline_metrics_bind_units_and_aggregate_before_pagination(tmp_path):
         assert ask("上次阅读的时候一共多少分钟")["value"] == 0
         assert ask("上上次看书的阅读时长是多少")["value"] == 8
         assert ask("2026年12月阅读了多少分钟")["value"] == 64
+        assert ask("最近两次读了几分钟书")["value"] == 8
+        assert ask("上次看了多少分钟")["value"] == 0
+        assert ask("上两次阅读总时长是多少")["value"] == 8
+        assert ask("上次阅读之前的看书是哪天")["matched_records"] == 1
+        assert ask("最近那次在北京阅读是哪天")["reason"] == "uncertain_conditions"
         assert ask("阅读书籍页数合计多少页")["value"] == 100
         assert ask("阅读笔记页数合计是多少", end="2026-12-03")["value"] == 5
         assert ask("阅读总计多少页")["reason"] == "uncertain_conditions"

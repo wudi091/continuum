@@ -91,10 +91,21 @@ h3 { font-size: 15px; line-height: 1.6; }
 .scope-item small { color: var(--muted); font-size: 12px; white-space: nowrap; }
 .scope-item[aria-pressed="true"] { background: var(--wash); color: #24479d; }
 .context, #run-status { margin-top: 6px; color: var(--muted); font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }
+#results[aria-busy="false"] #run-status { margin-top: 12px; color: var(--ink); font-size: 17px; line-height: 1.8; }
 .context { max-width: 56ch; }
 .elapsed { font-variant-numeric: tabular-nums; padding-top: 3px; }
-.plan { margin: 12px 0 8px; padding: 8px 10px; border-radius: 6px; background: #f1f5fb; color: #2d4666; font-size: 13px; }
-.plan summary { line-height: 1.6; overflow-wrap: anywhere; }
+.plan { margin: 14px 0 8px; padding: 10px 14px; border-radius: 8px; background: #f1f5fb; color: #2d4666; font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }
+.plan summary { color: var(--blue); }
+#plan-line { margin-left: 10px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+#plan-fields { list-style: none; margin: 12px 0 3px 6px; padding: 0; }
+#plan-fields > li { position: relative; padding: 0 0 11px 17px; border-left: 1px solid #becfe8; }
+#plan-fields > li:last-child { border-color: transparent; padding-bottom: 0; }
+#plan-fields > li::before { content: ""; position: absolute; left: -4px; top: 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--blue); box-shadow: 0 0 0 3px #f1f5fb; }
+#plan-fields > li:last-child::before { background: #277663; }
+#plan-fields > li.stopped::before { background: #9e5916; }
+#plan-fields h3 { color: var(--ink); font-size: 14px; }
+.plan .sources { margin-top: 5px; }
+.plan .sources pre { max-height: 220px; overflow: auto; white-space: pre-wrap; font: inherit; margin: 6px 0 0; padding: 8px; background: var(--paper); border-radius: 5px; }
 .metadata { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 12px; margin: 12px 0 0; font-size: 13px; line-height: 1.6; }
 .metadata dt { color: var(--muted); }
 .metadata dd { margin: 0; overflow-wrap: anywhere; }

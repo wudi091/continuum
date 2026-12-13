@@ -166,6 +166,8 @@ def intent(topic, dates=(), kind="any", keys=()):
     ("未来2个月", "UTC", NOW, "2026-12-09", "2027-02-08"),
     ("近1个月", "UTC", datetime(2024, 3, 31, tzinfo=timezone.utc), "2024-03-01", "2024-03-31"),
     ("下月", "UTC", NOW, "2027-01-01", "2027-01-31"),
+    ("去年", "Asia/Shanghai", NOW, "2025-01-01", "2025-12-31"),
+    ("二〇二四年", "UTC", NOW, "2024-01-01", "2024-12-31"),
     ("今天", "Asia/Shanghai", datetime(2026, 12, 6, 17, tzinfo=timezone.utc), "2026-12-07", "2026-12-07"),
     ("2025年12月30日到1月2日", "UTC", NOW, "2025-12-30", "2026-01-02"),
     ("早于昨天", "UTC", NOW, None, "2026-12-07"),
@@ -243,6 +245,10 @@ def test_registration_date_alone_does_not_limit_the_event():
     plan = record_search.plan_record_search(question, now=NOW, timezone_name="Asia/Shanghai", intent_reader=reader)
     assert plan.date_expression is None and plan.start is None and plan.end is None
     assert plan.topic == "检定"
+    direct = record_search.plan_record_search(
+        "上周二有哪些检定记录？", now=NOW, intent_reader=lambda *_: intent("检定"),
+    )
+    assert direct.date_expression == "上周二" and direct.start == direct.end.replace(hour=0, minute=0, second=0, microsecond=0)
 
 
 def test_model_date_quote_is_resolved_in_the_caller_calendar():
@@ -317,6 +323,7 @@ def test_search_entry_points_and_source_contract(archive):
     http = client.post("/v1/search", headers=ADMIN, json={**req, "lexical_only": True}).json()
     mcp = gateway.search(caller="local_trusted", timezone_name=req["timezone"], **filters)
     assert http["search_plan"] == mcp["search_plan"]
+    assert "拉坯课" in http["answer"] and http["answer"] == mcp["answer"]
     assert [r["entity_id"] for r in http["results"]] == [r["entity_id"] for r in mcp["results"]] == ["craft"]
     for extra in ({"end": "2026-12-06"}, {"version": 1}, {"roles": []}, {"domains": []}):
         r = client.post("/v1/search", headers=ADMIN, json={**req, **extra, "lexical_only": True}).json()
@@ -399,8 +406,12 @@ def test_search_binds_record_key_before_candidate_limit(archive, monkeypatch):
         overrides.setattr(state, "get_retrieval_models", lambda: (embedder, reranker))
         response = client.post("/v1/search", headers=ADMIN, json={
             "query": "周五 R-25 的仪表校准", "domains": ["orders"], "top_k": 1, "timezone": "Asia/Shanghai",
+            "include_trace": True,
         })
     assert response.status_code == 200, response.text
+    trace = response.json()["trace"]
+    assert trace["keys"] == ["r-25"] and trace["reads"] == [2]
+    assert trace["recalled"] == trace["reranked"] == 2 and trace["distinct_hits"] == 1
     assert [row["entity_id"] for row in response.json()["results"]] == ["hidden"]
     scoped = gateway.search(caller="cloud_agent", query="周五 R-25 的仪表校准", domains=["orders"],
                             limit=1, timezone_name="Asia/Shanghai")
@@ -521,6 +532,26 @@ def test_search_evidence_uses_record_schema_version(archive):
     assert client.patch("/v1/records/lab-b", headers=ADMIN, json={"summary": "Lab entry"}).status_code == 200
     assert search("cancelled") == ["lab-b"]
     assert search("cancelled", version=version) == []
+
+
+def test_subject_ranking_ignores_registered_state_codes(archive):
+    client, state = archive
+    for phase in ("reserved", "filed"):
+        client.post("/v1/records", headers=ADMIN, json={
+            "domain": "studio", "kind": "entry", "entity_id": "test-" + phase, "summary": "釉料采购",
+            "data": {"phase": phase},
+        }).raise_for_status()
+
+    def score(_, documents):
+        assert documents == ["釉料采购", "釉料采购"]
+        return [0.9, 0.9]
+
+    rows, _, _ = state.index.query_records(domains=["studio"], summary_contains="釉料采购")
+    ranked = record_search._rank_subject(
+        state.index, [(row, 1, 1) for row in rows], "釉料", "釉料采购记录", "釉料采购",
+        SimpleNamespace(score=score), lambda row: row.model_dump(),
+    )
+    assert len(ranked) == 2
 
 
 def test_same_model_search_ablation(archive):

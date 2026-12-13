@@ -19,6 +19,7 @@ from continuum.retrieval.calendar import search_range, search_timezone
 from continuum.retrieval.event_interval import DayDifference
 from continuum.retrieval.intent_reader import SearchIntentReader
 from continuum.retrieval.record_search import lookup_records
+from continuum.retrieval.search_answer import search_answer
 from continuum.retrieval.structured_query import query_structured_records
 from continuum.retrieval.table_query import table_choices, table_query_candidates
 from continuum.vault.store import VaultStore
@@ -166,6 +167,7 @@ class ContinuumMCPGateway:
                 "domain": ev.domain,
                 "event_type": ev.event_type,
                 "event_time_start": ev.event_time_start.isoformat(),
+                "time_precision": ev.time_precision.value,
                 "source_id": ev.source_id,
                 "source_kind": ev.source_kind.value,
                 "privacy_level": int(ev.privacy_level),
@@ -228,7 +230,7 @@ class ContinuumMCPGateway:
             structured, items, blocked_count = query_structured_records(
                 self.index, ordered, selection, priv_floor, clamped_limit,
                 lambda event: self._sanitize_event_for_caller(event, priv_floor),
-                scan_limit=self.structured_record_limit, count_redactions=True,
+                scan_limit=self.structured_record_limit, count_redactions=True, project_record=ordered.projector({}),
             )
         else:
             plan, (mode, matched, blocked_count) = lookup_records(
@@ -268,6 +270,7 @@ class ContinuumMCPGateway:
             "privacy_floor": int(priv_floor),
             "mode": mode,
             "search_plan": search_plan,
+            "answer": search_answer(search_plan, items, structured),
             **({"structured": structured} if structured else {}),
             "count": len(items),
             "redacted_count": total_redacted,

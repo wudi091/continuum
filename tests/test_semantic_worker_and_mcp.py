@@ -102,6 +102,7 @@ def test_slow_intent_keeps_semantic_recall_and_reuses_completed_draft(tmp_path):
             for query, reason in ((question, "timeout"), ("coffee today", "busy")):
                 result = ask(query)
                 assert result["search_fallback"] == reason and result["mode"] == "hybrid"
+                assert "暂时无法核实" in result["answer"] and "周末手冲" not in result["answer"]
                 assert [item["entity_id"] for item in result["results"]] == ["notes"]
             assert ask(question, lexical_only=True)["results"] == []
         finally:
@@ -109,6 +110,7 @@ def test_slow_intent_keeps_semantic_recall_and_reuses_completed_draft(tmp_path):
         assert _wait_until(lambda: client.get("/v1/status").json()["intent_search"] == "ready", timeout=3)
         answer = ask(question)
         assert "search_fallback" not in answer and answer["search_plan"]["intent_source"] == "model"
+        assert "周末手冲" in answer["answer"]
         assert answer["search_plan"]["topic"] == "手冲" and calls == [question]
 
 

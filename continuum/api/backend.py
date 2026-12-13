@@ -75,6 +75,7 @@ from continuum.retrieval.record_search import lookup_records
 from continuum.retrieval.report_intent import expand_followup, report_dimension
 from continuum.retrieval.calendar import search_bound, search_range, search_timezone
 from continuum.retrieval.opengym_evidence import opengym_evidence_fields
+from continuum.retrieval.search_answer import search_answer
 from continuum.retrieval.search_models import SearchModelError, SearchModels
 from continuum.retrieval.source_evidence import EvidenceMode, EvidenceSource, SourceEvidenceReader, recap, select_subjects, verdict
 from continuum.retrieval.structured_evidence import EvidenceField, field_citations, plan_field_query
@@ -276,6 +277,7 @@ class SearchRequest(BaseModel):
     top_k: int = Field(default=10, ge=1, le=50)
     version: int | None = Field(default=None, ge=1)
     lexical_only: bool = False
+    include_trace: bool = False
 
 
 class EvidenceSearchRequest(BaseModel):
@@ -2395,7 +2397,7 @@ def create_backend_app(
 
     def search_structured_records(
         req: SearchRequest, client: AppClientRecord, fields: dict[str, EvidenceField], roles: list[RecordRole], version: int,
-        candidates: list[StructuredQuery] | DayDifference | None = None,
+        candidates: list[StructuredQuery] | DayDifference | None = None, *, trace: dict | None = None,
     ) -> dict[str, Any] | None:
         started = time.perf_counter()
         structured: dict[str, Any] = {"operation": "unresolved", "reason": "unsupported"}
@@ -2410,7 +2412,7 @@ def create_backend_app(
         plan = None
         if isinstance(candidates, DayDifference):
             search_plan, structured, matches, _ = candidates.execute(
-                state.index, req.query, bounds, roles, req.evidence, version, client.max_privacy_level,
+                state.index, req.query, bounds, roles, req.evidence, version, client.max_privacy_level, trace=trace,
             )
             roles = search_plan["roles"]
             for operand, event in matches[:req.top_k]:
@@ -2440,7 +2442,7 @@ def create_backend_app(
             structured, results, redacted_total = query_structured_records(
                 state.index, plan, selection, client.max_privacy_level, req.top_k,
                 lambda event: _serialize_record(event, client), scan_limit=structured_record_limit,
-                project_record=plan.projector(fields),
+                project_record=plan.projector(fields), trace=trace,
             )
 
         structured["elapsed_ms"] = round((time.perf_counter() - started) * 1000)
@@ -2460,6 +2462,20 @@ def create_backend_app(
         request: Request,
         client: AppClientRecord = Depends(search_access),
     ) -> dict[str, Any]:
+        trace = {} if req.include_trace else None
+        started = time.perf_counter()
+        result = run_search(req, request, client, trace)
+        retrieved = time.perf_counter()
+        result["answer"] = search_answer(
+            result["search_plan"], result["results"], result.get("structured"), fallback=result.get("search_fallback"),
+        )
+        if trace is not None:
+            trace["search_ms"] = round((retrieved - started) * 1000, 2)
+            trace["answer_ms"] = round((time.perf_counter() - retrieved) * 1000, 2)
+            result["trace"] = trace
+        return result
+
+    def run_search(req: SearchRequest, request: Request, client: AppClientRecord, trace: dict | None) -> dict[str, Any]:
         eff_domains = _resolve_read_domains(client, req.domains)
         eff_roles = _parse_roles(req.roles) if req.roles is not None else [RecordRole.FACT, RecordRole.ENTITY]
         target_ver = req.version if req.version is not None else state.index.get_active_version()
@@ -2495,7 +2511,7 @@ def create_backend_app(
                     raise HTTPException(status_code=422, detail=str(exc)) from exc
 
             if candidates:
-                return search_structured_records(req, client, field_catalogue, eff_roles, target_ver, candidates)
+                return search_structured_records(req, client, field_catalogue, eff_roles, target_ver, candidates, trace=trace)
 
         native_scope = False
         fields = {} if req.lexical_only else search_fields(eff_domains, req.kind)
@@ -2510,7 +2526,7 @@ def create_backend_app(
             if search_domains and field_domains.issuperset(search_domains):
                 native_scope = True
                 scoped = {name: spec for name, spec in fields.items() if spec.domain in search_domains}
-                structured = search_structured_records(req, client, scoped, eff_roles, target_ver)
+                structured = search_structured_records(req, client, scoped, eff_roles, target_ver, trace=trace)
                 if structured is not None:
                     return structured
 
@@ -2537,7 +2553,7 @@ def create_backend_app(
                 evidence=req.evidence, reader=reader, project=project_record, kind=req.kind, prefer_literal=bool(fields),
                 get_models=None if req.lexical_only else state.get_retrieval_models,
                 domains=eff_domains, roles=eff_roles, archive_version=target_ver, match_quotes=match_quotes,
-                max_privacy_level=client.max_privacy_level, limit=req.top_k,
+                max_privacy_level=client.max_privacy_level, limit=req.top_k, trace=trace,
             )
             if native_scope:
                 plan.intent_source = "model"

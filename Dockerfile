@@ -11,8 +11,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     CONTINUUM_HOST=0.0.0.0 \
     CONTINUUM_PORT=8765 \
     CONTINUUM_DATA_DIR=/data \
-    CONTINUUM_MODELS_DIR=/data/models \
-    CONTINUUM_ENABLE_SEMANTIC=0
+    CONTINUUM_MODELS_DIR=/data/models
 
 WORKDIR /app
 
@@ -21,7 +20,7 @@ COPY continuum ./continuum
 
 RUN --mount=type=bind,from=llama-build,source=/wheels,target=/wheels \
     apt-get update && apt-get install -y --no-install-recommends libgomp1 && \
-    pip install --no-cache-dir ".[api]" /wheels/*.whl && \
+    pip install --no-cache-dir ".[api,local-llm]" /wheels/*.whl && \
     useradd --create-home --uid 10001 continuum && \
     mkdir -p /data && \
     chown -R continuum:continuum /data /app
@@ -31,6 +30,10 @@ USER continuum
 RUN python - <<'PY'
 from pathlib import Path
 import llama_cpp
+import onnxruntime
+import tokenizers
+from continuum.retrieval.table_query import table_query_candidates
+from continuum.retrieval.search_answer import search_answer
 
 weights = {".gguf", ".onnx", ".onnx_data", ".safetensors", ".pt", ".pth", ".bin"}
 for path in Path("/app").rglob("*"):

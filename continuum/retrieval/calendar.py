@@ -10,6 +10,11 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
 _DAYS = {"前天": -2, "昨天": -1, "今天": 0, "明天": 1, "后天": 2}
+_DAY_PARTS = {
+    "凌晨": (0, 6), "清早": (6, 9), "早晨": (6, 9), "早上": (6, 9), "上午": (6, 12),
+    "中午": (11, 13), "下午": (12, 18), "傍晚": (17, 19), "晚上": (18, 24), "夜里": (18, 24),
+}
+DAY_PART = re.compile("|".join(_DAY_PARTS))
 _WEEKS = {"上上周": -2, "上周": -1, "本周": 0, "下周": 1, "下下周": 2}
 _MONTHS = {key[:-1] + "月": offset for key, offset in _WEEKS.items()}
 _YEARS = {"前年": -2, "去年": -1, "今年": 0, "明年": 1, "后年": 2}
@@ -110,7 +115,8 @@ def _canonical_span(expression: str) -> str:
     text = re.sub(r"(上|下|本|这)(?:一个|一|个)?(?=周|月)", lambda m: "本" if m[1] == "这" else m[1], text)
     text = re.sub(r"再([上下])(?=周|月)", r"\1\1", text)
     text = re.sub(r"周的?周", "周", text)
-    text = re.sub(r"([昨今])(?:日|晚|夜|早晨|早上)", r"\1天", text)
+    text = re.sub(r"([昨今明])日", r"\1天", text)
+    text = re.sub(r"([昨今明])(晚|夜|早[晨上]?)", lambda m: m[1] + ("天早上" if m[2][0] == "早" else "天晚上"), text)
     text = re.sub(r"([昨今明])儿个?", r"\1天", text)
     text = _NUMERALS.sub(_decimal, text)
     text = re.sub(r"(?<=[0-9])号", "日", text)
@@ -125,10 +131,12 @@ def _month(year: int, month: int) -> tuple[date, date]:
 
 
 def _point(value: str, today: date, inherited: date | None = None) -> tuple[date, date]:
-    value = re.sub(r"(?:凌晨|清早|早晨|早上|上午|中午|下午|傍晚|晚上|夜里|晚些时候)$", "", value)
     if value in _DAYS:
         day = today + timedelta(days=_DAYS[value])
         return day, day
+    if value in _YEARS or re.fullmatch(r"[0-9]{4}年", value):
+        year = today.year + _YEARS[value] if value in _YEARS else int(value[:-1])
+        return date(year, 1, 1), date(year, 12, 31)
     if value == "元旦":
         day = date(today.year + int(today > date(today.year, 1, 1)), 1, 1)
         return day, day
@@ -239,7 +247,20 @@ def quoted_calendar_spans(query: str, quote: str) -> Iterator[str]:
 def resolve_calendar(expression: str, zone: ZoneInfo, *, now: datetime | None = None) -> tuple[datetime | None, datetime | None]:
     """Interpret a quoted date span in the caller's calendar."""
     today = (now or datetime.now(zone)).astimezone(zone).date()
-    spans = [_interval(part, today) for part in _canonical_span(expression).split(",")]
+    text = _canonical_span(expression)
+    part = DAY_PART.search(text)
+    if part:
+        if part.end() != len(text):
+            raise UnrecognizedCalendarDate("Expected a day followed by a time of day")
+        first, last = _interval(text[:part.start()], today)
+        if last is None or (first != last and not text.startswith(("截止", "截至", "直到"))):
+            raise UnrecognizedCalendarDate("A time of day requires one calendar day")
+        start_hour, end_hour = _DAY_PARTS[part[0]]
+        midnight = datetime.combine(last, time.min, zone)
+        start = midnight.replace(hour=start_hour) if first else None
+        end = midnight + timedelta(hours=end_hour, microseconds=-1)
+        return start, end
+    spans = [_interval(part, today) for part in text.split(",")]
     starts = [first for first, _ in spans if first is not None]
     ends = [last for _, last in spans if last is not None]
     if len(spans) > 1 and (len(spans) != 2 or len(starts) != 1 or len(ends) != 1):
@@ -269,6 +290,14 @@ def calendar_mentions(
                 start, stop = resolve(text[offset:end])
             except (ValueError, OverflowError):
                 continue
+            # In “上周一共”, 一 belongs to the quantity, not to the weekday.
+            # Keep “周一共…” as Monday when the shorter prefix has no anchor.
+            if text.startswith("一共", end - 1) and text[offset:end - 1].endswith(("周", "星期", "礼拜")):
+                try:
+                    start, stop = resolve(text[offset:end - 1])
+                    end -= 1
+                except (ValueError, OverflowError):
+                    pass
             mentions.append(CalendarMention(offset, end, start, stop))
             covered = end
             break

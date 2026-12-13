@@ -23,7 +23,7 @@ _TODAY = re.compile(
 _LINK = re.compile(r"和|跟|与|到|至|距离?|离")
 
 
-def interval_operands(text: str, order: re.Pattern) -> tuple[Literal["since", "gap", "absence"], tuple[str, ...]] | None:
+def interval_operands(text: str, order: re.Pattern) -> tuple[Literal["since", "gap", "pair", "absence"], tuple[str, ...]] | None:
     """Consume only the relation. The regular table compiler validates the remaining operands."""
     length = _LENGTH.search(text)
     if not length or _LENGTH.search(text, length.end()):
@@ -47,7 +47,8 @@ def interval_operands(text: str, order: re.Pattern) -> tuple[Literal["since", "g
             left, right = text[:link.start()], text[link.end():]
             if right == second[0]:
                 right = left[:first.start()] + second[0] + left[first.end():]
-            return "gap", (left, right)
+            # A coordinated pair can share a leading date. "从…到…" gives two independent bounds.
+            return ("pair" if link[0] in ("和", "跟", "与") else "gap"), (left, right)
     return ("gap", (text,)) if length["gap"] else None
 
 
@@ -59,7 +60,7 @@ class DayDifference:
     def execute(
         self, index: SQLiteReadIndex, question: str, bounds: tuple[datetime | None, datetime | None],
         roles: list[RecordRole], evidence: EvidenceState | Literal["any"] | None, version: int,
-        privacy: PrivacyLevel, *, tags: list[str] | None = None, count_redactions: bool = False,
+        privacy: PrivacyLevel, *, tags: list[str] | None = None, count_redactions: bool = False, trace: dict | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any], list[tuple[StructuredQuery, EventRecord]], int]:
         # Freeze both the archive and the clock. Future entries cannot be a previous occurrence.
         lower, upper = bounds
@@ -78,6 +79,8 @@ class DayDifference:
             count = (count_redactions and privacy > PrivacyLevel.L0_LOCAL_ONLY
                      and not operand.summary_contains and population not in counted)
             rows, visible, _ = index.query_records(**scope, max_privacy_level=privacy, limit=1, count_total=count)
+            if trace is not None:
+                trace.setdefault("reads", []).append(len(rows))
             if count:
                 counted.append(population)
                 _, total, _ = index.query_records(**population, limit=0)

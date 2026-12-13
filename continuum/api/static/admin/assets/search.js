@@ -6,6 +6,7 @@ const form = $("search-form");
 const demo = document.body.dataset.mode === "demo";
 const zone = demo ? "Asia/Shanghai" : new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 const dayFormat = new Intl.DateTimeFormat("sv-SE", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" });
+const timeFormat = new Intl.DateTimeFormat("sv-SE", { timeZone: zone, hour: "2-digit", minute: "2-digit" });
 const sdk = new ContinuumClient({ baseUrl: location.origin, authMode: "admin", jsonCodec: recordJson });
 const domains = new Map();
 const demoNames = new Map([["facilities", "设施维护"], ["canteen", "制度与凭据"], ["personal", "个人记录"]]);
@@ -21,17 +22,6 @@ const matchLabels = { field: "字段名称或说明", table: "任务表", catego
   synonym: "同义词", selected: "指定来源", model: "模型匹配", model_selected: "模型匹配后指定来源" };
 const changeReasons = { current_incomplete: "本期数据不足", previous_incomplete: "基期数据不足",
   no_previous: "基期无可用值", zero_previous: "基期为零", out_of_range: "变化率超出范围" };
-const queryStates = new Map([
-  ["warming", ["模型正在准备", "可以稍后重试，或先查看原始档案。"]],
-  ["busy", ["模型正在处理另一项查询", "可以稍后重试，或先查看原始档案。"]],
-  ["timeout", ["本次查询超过了响应时限", "可以稍后重试，或先查看原始档案。"]],
-  ["unavailable", ["档案查询模型暂不可用", "仍可用关键词查看原始档案。"]],
-  ["range_too_large", ["档案范围较大", "请缩小时间范围后重新查询。"]],
-  ["ambiguous_filter", ["无法核实排除条件", "请写出需要排除的完整档案标题。"]],
-  ["missing_evidence", ["档案证据不完整", "可查看原始记录，核对缺失的字段。"]],
-  ["insufficient_records", ["符合条件的记录不足", "可以减少要求的记录条数或扩大日期范围。"]],
-  ["unsupported", ["无法执行原问题中的条件", "可改写问题，或先查看原始档案。"]],
-]);
 
 let ready = false;
 let presets = [];
@@ -75,6 +65,11 @@ function day(iso) {
   return Number.isNaN(value.getTime()) ? "" : dayFormat.format(value);
 }
 
+function recordDate(row) {
+  const date = day(row.occurred_at || row.date);
+  return row.time_precision === "month" ? date.slice(0, 7) : date;
+}
+
 function stateLabel(value) {
   return states.get(value) || (typeof value === "string" ? value : "");
 }
@@ -86,23 +81,6 @@ function recordName(row) {
   return /《([^》]+)》/u.exec(summary)?.[1] || summary.split(/[。！？\n]/u, 1)[0]?.trim() || row.entity_id;
 }
 
-function eventAnswer(row, { timezone, summary_aspect }) {
-  const format = { timeZone: timezone, year: "numeric", month: "2-digit" };
-  if (row.time_precision !== "month") format.day = "2-digit";
-  if (["second", "minute"].includes(row.time_precision)) {
-    Object.assign(format, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-  }
-  const when = new Intl.DateTimeFormat("sv-SE", format).format(new Date(row.occurred_at));
-  if (summary_aspect) {
-    return when + " · " + (row.summary ? "档案摘要显示“" + row.summary + "”" : "缺少可核对的档案摘要");
-  }
-  const parts = [when, recordName(row)];
-  if (Number.isInteger(row.completed_sets)) {
-    parts.push(`${row.exercises.length} 个动作`, `完成 ${row.completed_sets} 组`);
-  }
-  return parts.join(" · ");
-}
-
 function metadata(entries) {
   return entries.flatMap(([key, value]) =>
     value === "" || value == null ? [] : [element("dt", key), element("dd", String(value))]);
@@ -111,7 +89,7 @@ function metadata(entries) {
 function recordMeta(row) {
   const meta = element("span", "", "record-meta");
   const status = row.data?.status ?? row.state;
-  for (const value of [day(row.occurred_at || row.date), labelDomain(row.domain)]) {
+  for (const value of [recordDate(row), labelDomain(row.domain)]) {
     if (value) meta.append(element("span", value));
   }
   if (stateLabel(status)) {
@@ -180,6 +158,13 @@ function readInputs() {
 function rangeText({ start, end }) {
   const from = day(start);
   const to = day(end);
+  const begin = from && start.includes("T") ? timeFormat.format(new Date(start)) : "00:00";
+  const finish = to && end.includes("T") ? timeFormat.format(new Date(end)) : "23:59";
+  if (begin !== "00:00" || finish !== "23:59") {
+    if (from && from === to) return from + " " + begin + " 至 " + finish;
+    if (from && to) return from + " " + begin + " 至 " + to + " " + finish;
+    return from ? from + " " + begin + " 起" : "截至 " + to + " " + finish;
+  }
   if (from && to) return from === to ? from : from + " 至 " + to;
   if (from) return from + " 起";
   return to ? "截至 " + to : "";
@@ -192,60 +177,149 @@ function orderText({ order, take = 1, offset = 0 }) {
   return `按发生时间取${descending ? "最近" : "最早"}${take === 1 ? "一" : take}条`;
 }
 
-function renderInterval({ structured: answer, search_plan: plan, results }) {
-  if (answer.reason === "imprecise_date") {
-    $("run-status").textContent = "记录只精确到月份，无法计算相隔天数";
-  } else if (!Number.isInteger(answer.value)) {
-    $("run-status").textContent = answer.matched_records
-      ? "只找到一条符合条件的记录，需要两条不同的记录才能计算间隔"
-      : "当前条件下没有可用于计算的记录";
-  } else {
-    const label = plan.as_of ? "距今" : "相隔";
-    const subject = plan.as_of ? recordName(results[0]) + " · " : "";
-    $("run-status").textContent = `${subject}${label} ${answer.value} 个自然日 · ${answer.start} 至 ${answer.end}`;
+const searchOperations = { list: "查看记录", count: "统计条数", sum: "求和", days: "计算日期间隔", report: "分组统计" };
+const fallbackReasons = { busy: "模型正在处理另一项查询", warming: "模型正在准备", timeout: "本次查询超过了响应时限" };
+
+function planStep(title, ...lines) {
+  const step = element("li");
+  step.append(element("h3", title), ...lines.filter(Boolean).map(line => element("p", line)));
+  $("plan-fields").append(step);
+  return step;
+}
+
+function selectionText(plan, body, reads) {
+  const table = plan.kind || body.kind;
+  const domain = plan.domain || body.domains?.[0];
+  const scope = [domain, table].filter(Boolean).join("/") || "全部可访问档案";
+  const dates = (plan.date_windows || [plan]).map(rangeText).filter(Boolean).join("、");
+  return [plan.table_label, scope, dates || plan.date_expression || (plan.unresolved_time ? "日期待确认" : "时间不限"),
+    plan.summary_contains && "摘要包含“" + plan.summary_contains + "”", orderText(plan),
+    reads != null && "读出 " + reads + " 条"].filter(Boolean).join(" · ");
+}
+
+function traceDetails(step, title, describe) {
+  const details = element("details", "", "sources");
+  details.append(element("summary", title));
+  details.addEventListener("toggle", () => {
+    if (details.open && !details.querySelector("pre")) details.append(element("pre", describe()));
+  });
+  step.append(details);
+}
+
+function evidenceDetails(step, rows, answer, mode) {
+  const evidence = answer.contributors || rows;
+  if (!evidence.length) return;
+  const label = mode === "report" ? " 条关联任务" : " 条依据及字段";
+  traceDetails(step, "查看 " + evidence.length + label, () => {
+    const byEvent = new Map(rows.map(row => [row.event_id, row]));
+    const lines = evidence.map(item => {
+      const row = byEvent.get(item.event_id);
+      const parts = [item.date || (row && recordDate(row)), row && recordName(row), item.entity_id];
+      if (item.value != null) parts.push(item.value + " " + answer.unit);
+      if (mode === "hybrid" && item.score != null) parts.push("排序得分 " + item.score);
+      const fields = row?.exercises?.map(exercise => exercise.name + " " + exercise.sets + " 组 · " + exercise.pointers.join("、"));
+      return [parts.filter(Boolean).join(" · "), item.pointers?.join("、"), row?.match_quote, ...(fields || [])]
+        .filter(Boolean).join("\n");
+    });
+    return lines.join("\n\n");
+  });
+}
+
+function calculation(answer, rows) {
+  if (answer.operation === "days" && answer.value != null) {
+    return answer.end + " − " + answer.start + " = " + answer.value + " 个自然日";
   }
+  if (answer.operation === "sum" && answer.contributors?.length > 1) {
+    const values = answer.contributors.map(item => item.value);
+    const terms = values.length <= 10 ? values.join(" + ") : "合计 " + values.length + " 条记录";
+    return answer.label + " · " + terms + " = " + answer.value + " " + answer.unit;
+  }
+  if (answer.operation === "count") return "按符合条件的记录总数计数，共 " + answer.value + " 条。";
+  const row = rows[0];
+  if (rows.length === 1 && row.completed_sets != null && row.exercises?.length &&
+      (answer.operation === "list" || answer.unit === "组")) {
+    const sets = row.exercises.map(item => item.name + " " + item.sets);
+    return "只计已完成的组 · " + sets.join(" + ") + " = " + row.completed_sets + " 组";
+  }
+  if (answer.operation === "sum" && answer.value != null) return answer.label + "取值为 " + answer.value + " " + answer.unit;
+}
+
+function renderScope(body, result) {
+  const { search_plan: plan, structured: answer = {}, trace = {}, mode } = result;
+  const method = modes.get(mode);
+  const operation = searchOperations[answer.operation];
+  const source = body.lexical_only ? "手动选择关键词" : intentSources.get(plan.intent_source);
+  const sources = [...new Set([source, intentSources.get(plan.compare_with?.intent_source)].filter(Boolean))];
+  $("plan-line").textContent = [method, operation, trace.search_ms != null && "检索 " + trace.search_ms + " ms"]
+    .filter(Boolean).join(" · ");
+  planStep("解析问题",
+    [sources.join("、") || method, plan.measure].filter(Boolean).join(" · "),
+    plan.topic && plan.topic !== body.query && "检索主题为“" + plan.topic + "”",
+    trace.literal_probe && plan.intent_source !== "literal" && "原文未直接命中，继续解析。",
+    trace.keys && "按编号限定候选记录 · " + trace.keys.join("、"),
+    result.search_fallback && (fallbackReasons[result.search_fallback] || "模型暂不可用") + "，改用" + method + "。");
+  const roles = { fact: "事实", entity: "实体", catalog: "目录" };
+  const scope = planStep("限定检索范围",
+    ["快照 v" + result.archive_version, plan.timezone, result.roles.map(role => roles[role] || role).join("、"),
+      stateLabel(plan.evidence) || "状态不限", modesHint.get(plan.evidence_source), plan.evidence_phrase].filter(Boolean).join(" · "),
+    plan.unresolved_time && "有日期未能解析，请核对实际范围。");
+  traceDetails(scope, "查看执行参数", () => recordJson.stringify({
+    archive_version: result.archive_version, roles: result.roles, top_k: body.top_k,
+    search_plan: plan, filters: answer.filters, aggregation: answer.query, trace
+  }, 2));
 }
 
 function renderPlan(body, result) {
-  const plan = result.search_plan;
+  const { search_plan: plan, structured: answer = {}, trace = {}, results: rows, mode } = result;
   if (!plan) return;
-  const dates = (plan.date_windows || [plan]).map(rangeText).filter(Boolean).join("、");
-  const status = stateLabel(plan.evidence);
-  const scope = labelDomain(plan.domain || body.domains?.[0]);
-  const summary = plan.summary_contains ? `摘要包含“${plan.summary_contains}”` : "";
-  $("plan-line").textContent = [scope, dates || plan.date_expression || (plan.unresolved_time ? "日期待确认" : "时间不限"),
-    status || "状态不限", summary].filter(Boolean).join(" / ");
-  const other = plan.compare_with;
-  if (other) {
-    const selections = [plan, other].map(p => [labelDomain(p.domain), p.kind, p.summary_contains,
-      orderText(p), p.date_expression || p.date_windows.map(rangeText).join("、")].filter(Boolean).join(" / "));
-    $("plan-line").textContent = selections.join(" 与 ") + " / " + (status || "状态不限");
+  const report = answer.operation === "report";
+  const unresolved = answer.operation === "unresolved";
+  renderScope(body, result);
+  $("plan").hidden = false;
+  if (report) {
+    renderReportPlan(answer);
+  } else if (plan.domain || !unresolved) {
+    const selections = [plan, plan.compare_with].filter(Boolean);
+    const filters = (answer.filters || []).map(({ field, member, negated, op, value }) =>
+      [negated ? "排除" : "保留", field, member, operators.get(op), value].filter(v => v !== "" && v != null).join(" "));
+    planStep(mode === "structured" ? "按表读取记录" : "检索候选记录",
+      ...selections.map((p, i) => selectionText(p, body, mode === "structured" ? trace.reads?.[i] : null)),
+      trace.available != null && trace.available !== trace.reads[0] && "索引条件匹配 " + trace.available + " 条",
+      ...filters, trace.required_terms && "整句未命中，改为同时匹配“" + trace.required_terms.join("”、“") + "”。",
+      plan.as_of && "计算基准日为 " + plan.as_of);
+    if (trace.distinct_hits != null) {
+      planStep("合并关键词和向量结果",
+        "各时间范围读出 " + trace.reads.join("、") + " 条 · 召回 " + trace.recalled + " 条次 · 重排 " + trace.reranked + " 条次",
+        trace.retried_question && "部分候选未命中，使用完整原问重试。",
+        trace.verified_documents && "已按文档内容核对候选记录。",
+        "筛选并去重后剩余 " + trace.distinct_hits + " 条。");
+    }
+  }
+  if (answer.reason) {
+    const choices = plan.table_choices?.map(item => item.domain + "/" + item.kind).join("、");
+    const step = planStep(unresolved && !trace.reads ? "暂停查询" : "无法完成计算",
+      choices && "候选表 · " + choices, answer.unverified_records && answer.unverified_records + " 条缺少必要字段", result.answer);
+    step.className = "stopped";
+    evidenceDetails(step, rows, answer, mode);
+    return;
   }
   const example = demo && !body.version && !body.start && !body.end && !body.evidence && !body.lexical_only &&
-    presets.find((item) => item.query === body.query && item.domain === body.domains?.[0]);
-  const actual = new Set(result.results.map((row) => row.entity_id));
-  const matches = example && actual.size === example.expected.length && example.expected.every((id) => actual.has(id));
-  const filters = result.structured?.filters?.map(({ negated, op, value }) =>
-    `${negated ? "排除" : "保留"}${operators.get(op)}${value}的记录`
-  ).join("、");
-  $("plan-fields").replaceChildren(...metadata([
-    ["检索主题", plan.topic], ["检索方式", modes.get(result.mode)], ["档案快照", "v" + result.archive_version],
-    ["问题解析", body.lexical_only ? "手动选择关键词" : intentSources.get(plan.intent_source)],
-    ["记录表", plan.kind], ["排序依据", orderText(plan)], ["主题条件", summary],
-    ["统计指标", plan.measure], ["答案依据", plan.summary_aspect && `${plan.summary_aspect}按档案摘要展示`],
-    ["对照记录", other && [labelDomain(other.domain), other.kind, orderText(other),
-      other.summary_contains && `摘要包含“${other.summary_contains}”`, intentSources.get(other.intent_source)].filter(Boolean).join(" / ")],
-    ["计算基准日", plan.as_of],
-    ["事件日期", plan.date_expression || dates], ["时区", plan.timezone],
-    ["状态来源", modesHint.get(plan.evidence_source)], ["识别依据", plan.evidence_phrase], ["档案条件", filters],
-    ["日期说明", plan.unresolved_time ? "有日期未能解析，可手动选择时间。" : ""],
-    ["示例预期", example ? (matches ? "与样本预期一致" : "与样本预期有差异") : ""],
-  ]));
-  $("plan").hidden = false;
+    presets.find(item => item.query === body.query && item.domain === body.domains?.[0]);
+  const actual = new Set(rows.map(row => row.entity_id));
+  const matches = example && actual.size === example.expected.length && example.expected.every(id => actual.has(id));
+  const total = report ? answer.matched_groups : answer.matched_records ?? result.count;
+  const outcome = report ? "符合条件 " + total + " 组，展示 " + answer.groups.length + " 组" :
+    (total > rows.length ? "匹配 " + total + " 条，" : "") + "返回 " + rows.length + " 条记录";
+  const step = planStep(total ? "生成回答" : "核对空结果", calculation(answer, rows),
+    plan.summary_aspect && answer.operation === "list" && plan.summary_aspect + "按档案摘要展示",
+    [outcome, trace.answer_ms != null && "组织回答 " + trace.answer_ms + " ms",
+      example && (matches ? "与样本预期一致" : "与样本预期有差异")].filter(Boolean).join(" · "));
+  evidenceDetails(step, rows, answer, mode);
 }
 
 function setResultState(title, description, action = null) {
-  $("result-state").replaceChildren(element("h3", title), element("p", description), ...(action ? [action] : []));
+  const content = [title && element("h3", title), description && element("p", description), action];
+  $("result-state").replaceChildren(...content.filter(Boolean));
   $("result-state").hidden = false;
 }
 
@@ -263,7 +337,7 @@ function tableActions(target, filters) {
 
 function showFallback(body, result) {
   const reason = result.search_fallback;
-  const [title] = queryStates.get(reason) || queryStates.get("unavailable");
+  const title = fallbackReasons[reason] || "档案查询模型暂不可用";
   const method = result.mode === "hybrid" ? "关键词和向量检索" : modes.get(result.mode);
   const message = `本次先用${method}查找档案，请核对日期和状态条件。`;
   const retry = button("重试模型解析", () => repeat(body));
@@ -376,7 +450,7 @@ function renderDetail(row, item) {
       detail.append(proof);
     }
     const lines = element("dl", "", "metadata");
-    lines.append(...metadata([["档案库", labelDomain(row.domain)], ["事件日期", day(row.occurred_at)],
+    lines.append(...metadata([["档案库", labelDomain(row.domain)], ["事件日期", recordDate(row)],
       ["记录状态", stateLabel(row.data?.status)], ["来源", row.source_id], ["档案编号", row.entity_id],
       ["记录版本", row.revision != null ? "修订 " + row.revision + " / 档案 v" + row.archive_version : ""],
       ["计入合计", Number.isInteger(row.measure?.value) ? `${row.measure.value} ${shown?.result.structured?.unit || ""}` : ""]]));
@@ -433,8 +507,8 @@ function conditionText(rule) {
     (operators.get(op) || op) + " " + (Array.isArray(value) ? value.join("、") : value)).join(" 且 ");
 }
 
-function renderReportPlan({ query, bindings, coverage, ungrouped, columns, dimension, comparison, ranking }) {
-  $("plan-line").textContent = "查看计算依据 · 按" + dimension + "分组 · 快照 v" + query.version;
+function renderReportPlan({ query, bindings, coverage, ungrouped, columns, dimension, comparison, ranking, benchmark, group_filter }) {
+  const step = planStep("按" + dimension + "关联并汇总", rangeText(query) || "时间不限");
   function describe(name) {
     const metric = query.metrics[name];
     const binding = bindings[name];
@@ -463,9 +537,20 @@ function renderReportPlan({ query, bindings, coverage, ungrouped, columns, dimen
   for (const [name, rule] of Object.entries(query.having)) {
     entries.push(["汇总后筛选", columns[name].title + " " + conditionText(rule) + " " + columns[name].unit]);
   }
-  if (ranking) entries.push(["排名范围", "仅比较“" + columns[ranking.metric].title + "”有完整数据的分组，同值并列"]);
-  if (comparison) entries.push([comparison.mode + "变化率", "（本期值 − 基期值）÷ 基期值的绝对值 × 100%"]);
-  $("plan-fields").append(...metadata(entries));
+  if (benchmark) {
+    const method = query.relative.statistic === "median" ? "中位数" : "平均值";
+    for (const [key, threshold] of Object.entries(benchmark.thresholds)) {
+      entries.push([(benchmark.defaulted ? "默认" : "") + method,
+        columns[key].title + " " + operators.get(query.relative.conditions[key]) + " " + threshold + columns[key].unit]);
+    }
+  }
+  entries.push(["排除分组", filterSummary(group_filter)]);
+  if (ranking) entries.push(["排名范围", columns[ranking.metric].title + (ranking.descending ? "从高到低" : "从低到高") +
+    (ranking.limit ? "取前 " + ranking.limit + " 名" : "") + "，仅比较完整数据，同值并列"]);
+  if (comparison) entries.push([comparison.mode + "变化率", "基期 " + rangeText(comparison) + "\n（本期值 − 基期值）÷ 基期值的绝对值 × 100%"]);
+  const fields = element("dl", "", "metadata");
+  fields.append(...metadata(entries));
+  step.append(fields);
 }
 
 function renderReport(answer, taskCount) {
@@ -476,8 +561,7 @@ function renderReport(answer, taskCount) {
     (ranking.limit ? " · 前 " + ranking.limit + " 名" : "");
   const count = groups.length < answer.matched_groups ? "，显示 " + groups.length + " 组" : "";
   const range = rangeText(query) || "全部日期";
-  $("run-status").textContent = [range, rank, "共 " + answer.matched_groups + " 组" + count].filter(Boolean).join(" · ");
-  renderReportPlan(answer);
+  box.append(element("p", [range, rank, "共 " + answer.matched_groups + " 组" + count].filter(Boolean).join(" · "), "context"));
   if (answer.interpretation?.length) {
     const meanings = answer.interpretation.map(({ quote, metric }) => "“" + quote + "” → " + metric);
     box.append(element("p", "语义解析 · " + meanings.join("，"), "context"));
@@ -513,9 +597,6 @@ function renderReport(answer, taskCount) {
   if (ranking?.incomplete) box.append(element("p", ranking.incomplete + " 组缺少完整的排名指标，未参与排名。", "context"));
   if (ranking?.limit && answer.matched_groups > ranking.limit) box.append(element("p", "末位并列的分组一并计入。", "context"));
   if (comparison) box.append(element("p", comparison.mode + "基期 · " + rangeText(comparison), "context"));
-  if (!groups.length && !(answer.benchmark?.population < 2)) {
-    box.append(element("p", answer.benchmark ? "没有同时满足所有条件的分组。" : "当前范围内没有可排名或汇总的记录。", "context"));
-  }
   const labels = groups.map(group => group.label || String(group.key));
   groups.forEach((group, index) => {
     const line = element("div", "", "answer-group");
@@ -573,7 +654,7 @@ async function runSearch(body) {
   $("results").setAttribute("aria-busy", "true");
   $("form-error").hidden = true;
   $("plan").hidden = true;
-  $("plan").open = false;
+  $("plan-fields").replaceChildren();
   $("result-state").hidden = true;
   $("report-answer").hidden = true;
   $("report-answer").replaceChildren();
@@ -595,69 +676,51 @@ async function runSearch(body) {
 
   try {
     const signal = current.controller.signal;
-    const result = await (demo ? sdk.json("/api/search", { method: "POST", body, signal }) : sdk.search(body, { signal }));
+    const request = { ...body, include_trace: true };
+    const result = await (demo ? sdk.json("/api/search", { method: "POST", body: request, signal }) : sdk.search(request, { signal }));
     if (!Array.isArray(result?.results)) throw new Error("检索服务返回的数据不完整。");
     shown = { body, result };
     const answer = result.structured;
-    $("run-status").textContent = result.results.length ? "显示 " + result.results.length + " 条档案" : "未找到匹配档案";
-    if (answer?.operation === "sum" && Number.isInteger(answer.value)) {
-      const value = `${answer.value} ${answer.unit}`;
-      const single = result.search_plan.take === 1 && result.results.length === 1;
-      $("run-status").textContent = single
-        ? `${day(result.results[0].occurred_at)} · ${recordName(result.results[0])} · ${answer.label} ${value}`
-        : `${answer.label}合计 ${value}（${answer.matched_records} 条档案）`;
-    } else if (answer?.operation === "count") {
-      const sample = answer.value > result.count ? `，下方显示 ${result.count} 条` : "";
-      $("run-status").textContent = `共 ${answer.value} 条记录${sample}`;
-    } else if (answer?.operation === "list" && result.results.length === 1 && orderText(result.search_plan)) {
-      $("run-status").textContent = eventAnswer(result.results[0], result.search_plan);
-    } else if (answer?.operation === "list" && answer.matched_records > result.count) {
-      $("run-status").textContent = `共 ${answer.matched_records} 条记录，显示最近 ${result.count} 条`;
-    }
+    $("run-status").textContent = result.answer || (result.count ? "找到了相关记录。" : "没有找到匹配的记录。");
     renderPlan(body, result);
     renderHits(result);
-    if (answer?.operation === "days") {
-      renderInterval(result);
-    } else if (answer?.operation === "report") {
+    if (answer?.operation === "report") {
       $("result-context").textContent = result.search_plan.topic;
       renderReport(answer, result.results.length);
     } else if (answer?.reason === "report") {
-      $("run-status").textContent = "需要确认统计条件";
       if (answer.clarification) {
-        setResultState("确认指标来源", answer.message, chooseSource(answer.clarification, result.search_plan, body));
-      } else {
-        setResultState("请确认分组和指标", answer.message, openAnswer ? button("配置跨表统计", () => $("open-report").click()) : null);
+        setResultState("确认指标来源", "", chooseSource(answer.clarification, result.search_plan, body));
+      } else if (openAnswer) {
+        setResultState("", "", button("配置跨表统计", () => $("open-report").click()));
       }
     } else if (answer?.reason === "uncertain_conditions") {
       const [target] = result.search_plan.table_choices;
-      $("run-status").textContent = "需要确认查询条件";
       const actions = tableActions(() => target, () => ({ ...body, version: result.archive_version || undefined }));
       setResultState(`${labelDomain(target.domain)} / ${target.kind}`,
-        target.clarification || "原问题有条件无法确认。可修改问题，或只按手动筛选条件重新查这张表。", actions);
+        "也可以只按手动筛选条件查询这张表。", actions);
     } else if (answer?.reason === "ambiguous_table") {
-      $("run-status").textContent = "请选择记录来源";
       const choices = element("div", "", "report-actions");
       for (const { domain, kind } of result.search_plan.table_choices) {
         choices.append(button(labelDomain(domain) + " / " + kind, () => repeat({
           ...body, domains: [domain], kind, version: result.archive_version || undefined
         })));
       }
-      setResultState("有多个匹配的记录表", "选择后将按同一档案快照查询。", choices);
+      setResultState("", "选择后将按同一档案快照查询。", choices);
     } else if (answer?.operation === "unresolved") {
-      const [title, description] = queryStates.get(answer.reason) || queryStates.get("unsupported");
-      $("run-status").textContent = title;
       const action = result.mode === "report" ? button("重试统计", () => repeat(body)) :
         button("用关键词查原始档案", () => repeat({ ...body, lexical_only: true }));
-      setResultState(title, description, action);
+      setResultState("", "", action);
     } else if (result.search_fallback) {
       showFallback(body, result);
     } else if (answer?.unverified_records) {
       setResultState(`有 ${answer.unverified_records} 条档案缺少筛选依据`,
         result.results.length ? "下方是已经核实的记录。" : "暂时无法确认是否有匹配记录。");
-    } else if (!result.results.length && answer?.operation !== "count") {
+    } else if (!result.results.length && !["count", "days"].includes(answer?.operation)) {
       const filtered = body.domains || body.start || body.end || body.evidence || body.version || body.lexical_only;
-      setResultState("本次条件下没有命中", "可以调整查询措辞、档案库或事件日期。",
+      setResultState("", "可以调整查询措辞、档案库或事件日期。",
         filtered ? button("清空筛选并重查", () => repeat({ query: body.query, timezone: zone, top_k: 12 })) : null);
+    } else if (answer?.matched_records > result.count) {
+      setResultState("", `共 ${answer.matched_records} 条依据，下方显示 ${result.count} 条。`);
     }
   } catch (error) {
     const retry = () => button("重试检索", () => repeat(body));
@@ -735,7 +798,7 @@ async function toggleHistory() {
       if (current) item.dataset.current = "";
       item.append(element("h3", "修订 " + revision.revision + " / v" + revision.archive_version));
       if (current) item.append(element("p", "本次查询命中"));
-      const meta = [day(revision.occurred_at), revision.is_tombstone ? "已删除" : stateLabel(revision.data?.status)];
+      const meta = [recordDate(revision), revision.is_tombstone ? "已删除" : stateLabel(revision.data?.status)];
       item.append(element("p", meta.filter(Boolean).join(" / ")));
       if (revision.summary) item.append(element("p", revision.summary));
       if (revision.archive_version !== shown?.result.archive_version) {

@@ -12,7 +12,7 @@ from continuum.retrieval.table_fields import TableView
 
 
 def _data(record: Mapping[str, Any]) -> dict[str, Any]:
-    value = record.get("data", {}).get("value")
+    value = record.get("data", record.get("payload", {})).get("value")
     return value if isinstance(value, dict) else {}
 
 
@@ -92,11 +92,11 @@ def _session_detail(record: Mapping[str, Any], spec: EvidenceField) -> dict[str,
     entries = _data(record).get("entries")
     if not isinstance(entries, list):
         return {}
-    members = dict.fromkeys(entry["id"] for entry in entries
-                            if isinstance(entry, dict) and isinstance(entry.get("id"), str))
+    ids = [entry["id"] for entry in entries
+           if isinstance(entry, dict) and isinstance(entry.get("id"), str) and entry["id"].strip()]
     result = []
-    verified = bool(members)
-    for member in members:
+    verified = bool(ids) and len(ids) == len(entries)
+    for member in dict.fromkeys(ids):
         observed = read_field_observation(spec, record, member)
         if observed is None or type(observed.value) is not int:
             verified = False

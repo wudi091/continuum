@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#182b46">
   <title>档案检索 | Continuum</title>
-  <link rel="stylesheet" href="/assets/search.css?v=454f6631">
-  <script type="module" src="/assets/search.js?v=84a59a15"></script>
+  <link rel="stylesheet" href="/assets/search.css?v=715998af">
+  <script type="module" src="/assets/search.js?v=addf1461"></script>
 </head>
 <body data-mode="live">
   <header class="site-header">
@@ -91,15 +91,15 @@
         <section id="results" class="sheet results" aria-labelledby="results-heading" hidden>
           <header class="sheet-head">
             <div>
-              <h2 id="results-heading" tabindex="-1">检索结果</h2>
+              <h2 id="results-heading" tabindex="-1">回答</h2>
               <p id="result-context" class="context"></p>
             </div>
             <span id="elapsed" class="elapsed" aria-hidden="true"></span>
           </header>
           <p id="run-status" role="status"></p>
-          <details id="plan" class="plan" hidden>
-            <summary><span id="plan-line">实际检索条件</span></summary>
-            <dl id="plan-fields" class="metadata"></dl>
+          <details id="plan" class="plan" open hidden>
+            <summary><strong>检索过程</strong><span id="plan-line"></span></summary>
+            <ol id="plan-fields" aria-label="检索步骤"></ol>
           </details>
           <div id="report-answer" hidden></div>
           <div id="result-state" class="result-state" hidden></div>

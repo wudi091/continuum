@@ -50,6 +50,7 @@ def test_natural_report_ranks_sums_and_grounds_tasks_at_one_snapshot(tmp_path):
         projects(client)
         question = "2026年3月哪个项目花钱最多？投入了多少工时？有哪些任务还没完成？"
         result = ask(client, question)
+        assert all(part in result["answer"] for part in ("Orion", "支出最高", "50 元", "5 小时", "Task 0", "未计入"))
         answer = result["structured"]
         assert answer["operation"] == "report" and answer["total_groups"] == 2
         group, = answer["groups"]
@@ -64,6 +65,7 @@ def test_natural_report_ranks_sums_and_grounds_tasks_at_one_snapshot(tmp_path):
         add(client, "ledger", "tie", {"project_code": "B", "amount": 9, "direction": "out"})
         tied = ask(client, question)
         assert tied["structured"]["matched_groups"] == 2
+        assert "并列最高" in tied["answer"] and "Nova" in tied["answer"]
         assert {r["entity_id"]: r["group_key"] for r in tied["results"]} == {"t0": "p1", "t2": "p2"}
         assert ask(client, question, version=query["version"]) == result
         details = client.post("/v1/records/aggregate", json={**query, "details": {"key": "p1"}}).json()
@@ -278,7 +280,9 @@ def test_partial_values_are_traceable_but_do_not_decide_rank_threshold_or_change
         add(client, "ledger", "before", {"project_code": "A", "direction": "out", "amount": 20}, "2026-02-10")
         add(client, "ledger", "old_missing", {"project_code": "B", "direction": "out"}, "2026-02-10")
         question = "2026年3月按项目汇总支出和每小时支出"
-        answer = ask(client, question + "环比")["structured"]
+        result = ask(client, question + "环比")
+        assert "支出暂时无法确定" in result["answer"] and "50 元" not in result["answer"]
+        answer = result["structured"]
         assert answer["coverage"]["m0"] == {"included": 3, "filtered": 1, "missing": 1, "excluded_groups": 0}
         assert answer["ungrouped"]["m0"] == 1
         first, second = [g["metrics"] for g in answer["groups"]]
