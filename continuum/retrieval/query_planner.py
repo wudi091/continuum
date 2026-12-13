@@ -687,21 +687,29 @@ def _execute_report(
         columns[key] = {"title": r.name, "unit": "%" if r.factor == 100 else ""}
         ratios[key] = Ratio(numerator=num, denominator=den, factor=r.factor)
 
+    def _resolve_metric_key(ref_name: str) -> str | None:
+        if not ref_name:
+            return None
+        if ref_name in name_to_key:
+            return name_to_key[ref_name]
+        fuzzy = [k for n, k in name_to_key.items() if ref_name in n or n in ref_name]
+        return fuzzy[0] if len(fuzzy) == 1 else None
+
     having: dict[str, dict[HavingOp, int | float]] = {}
     for h in rep.having:
-        mk = name_to_key.get(h.metric)
+        mk = _resolve_metric_key(h.metric)
         if not mk:
             return "structured", base_plan, {"operation": "unresolved", "reason": "unsupported"}, [], 0
         having.setdefault(mk, {})[h.op] = h.value
 
     relative = None
     if rep.peer_filter.statistic and rep.peer_filter.metric and rep.peer_filter.op:
-        mk = name_to_key.get(rep.peer_filter.metric)
+        mk = _resolve_metric_key(rep.peer_filter.metric)
         if not mk:
             return "structured", base_plan, {"operation": "unresolved", "reason": "unsupported"}, [], 0
         relative = PeerFilter(statistic=rep.peer_filter.statistic, conditions={mk: rep.peer_filter.op})
 
-    sort_key = name_to_key.get(rep.sort_by) if rep.sort_by else None
+    sort_key = _resolve_metric_key(rep.sort_by) if rep.sort_by else None
     if rep.sort_by and not sort_key:
         return "structured", base_plan, {"operation": "unresolved", "reason": "unsupported"}, [], 0
 

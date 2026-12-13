@@ -53,7 +53,9 @@ class SearchIntentReader:
 
     @property
     def file_name(self) -> str | None:
-        return self._path.name if self._path is not None else None
+        if self._path is not None:
+            return self._path.name
+        return getattr(self._model, "file_name", None)
 
     @classmethod
     def discover(cls, models_dir: Path) -> SearchIntentReader | None:
@@ -70,8 +72,13 @@ class SearchIntentReader:
                 logging.getLogger(__name__).warning("Configured search GGUF file is unavailable")
                 return None
         else:
+            dedicated = sorted(directory.glob("*planner*.gguf"))
             preferred = directory / "qwen2.5-3b-instruct-q4_k_m.gguf"
-            model = preferred if preferred.is_file() else min(directory.glob("*.gguf"), default=None)
+            model = (
+                dedicated[0]
+                if dedicated
+                else (preferred if preferred.is_file() else min(directory.glob("*.gguf"), default=None))
+            )
             if model is None:
                 return None
         runtime, server, _ = devices.llama_runtime(models_dir)

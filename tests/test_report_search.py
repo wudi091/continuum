@@ -227,3 +227,56 @@ def test_report_fk_group_promotion_and_metric_filters(tmp_path):
         assert "中位数" in facts_pkg["facts"]["selection_note"]
         assert "150元" in facts_pkg["facts"]["selection_note"]
         assert "records" not in facts_pkg["facts"]
+
+
+def test_stage1_guards_and_answer_synthesis_toggle(monkeypatch):
+    """Regression: Stage-1 never hijacks cross-table/enum/boolean-qualified queries; planner GGUF skips Stage-3."""
+    from types import SimpleNamespace
+    from zoneinfo import ZoneInfo
+
+    from continuum.domain.table_schema import RegisteredTable, TableDefinition
+    from continuum.retrieval.query_planner import build_table_catalog
+    from continuum.retrieval.query_templates import match_preset_template
+    from continuum.retrieval.search_answer import should_synthesize_answer
+
+    zone = ZoneInfo("Asia/Shanghai")
+    cat = build_table_catalog([
+        RegisteredTable(
+            domain="drone", kind="flight", schema_version=1,
+            definition=TableDefinition(
+                data_schema={"title": "无人机飞行", "type": "object", "properties": {
+                    "air_min": {"type": "integer"},
+                    "zone_tag": {"type": "string", "enum": ["海边", "山谷"]},
+                    "night_ops": {"type": "boolean"},
+                }},
+                search_aliases=["无人机", "航拍"],
+                search_fields={"air_min": {"description": "飞行时长", "sum_unit": "分钟"}},
+            ),
+        ),
+        RegisteredTable(
+            domain="running", kind="run", schema_version=1,
+            definition=TableDefinition(
+                data_schema={"title": "跑步", "type": "object", "properties": {"km": {"type": "integer"}}},
+                search_aliases=["跑步"],
+                search_fields={"km": {"description": "里程", "sum_unit": "公里"}},
+            ),
+        ),
+    ])
+
+    # Unqualified simple queries still hit Stage 1 cleanly
+    assert match_preset_template("12月无人机一共飞了多少分钟？", cat, zone) is not None
+    # Cross-table, enum-filtered, and boolean-qualified queries must defer to Stage 2
+    assert match_preset_template("从上次航拍到上次跑步相隔几天？", cat, zone) is None
+    assert match_preset_template("12月在海边飞无人机总共多少分钟？", cat, zone) is None
+    assert match_preset_template("12月夜间航拍飞了几次？", cat, zone) is None
+
+    # Dedicated planner GGUF defaults to deterministic Stage 3; env overrides work both ways
+    planner_reader = SimpleNamespace(file_name="continuum-planner-1.5b-q4_k_m.gguf")
+    general_reader = SimpleNamespace(file_name="Qwen4-35B-A3B.gguf")
+    monkeypatch.delenv("CONTINUUM_SYNTHESIZE_ANSWER", raising=False)
+    assert should_synthesize_answer(planner_reader) is False
+    assert should_synthesize_answer(general_reader) is True
+    monkeypatch.setenv("CONTINUUM_SYNTHESIZE_ANSWER", "1")
+    assert should_synthesize_answer(planner_reader) is True
+    monkeypatch.setenv("CONTINUUM_SYNTHESIZE_ANSWER", "0")
+    assert should_synthesize_answer(general_reader) is False

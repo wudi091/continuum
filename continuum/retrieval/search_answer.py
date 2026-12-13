@@ -1,6 +1,7 @@
 """Stage 3: Unified model-grounded answer synthesis with deterministic fallback."""
 
 import json
+import os
 from calendar import monthrange
 from collections.abc import Callable
 from datetime import date, datetime, time
@@ -311,6 +312,28 @@ def build_answer_facts(
     if structured:
         facts["structured"] = {k: v for k, v in structured.items() if k != "query"}
     return {"task": "answer", "question": question, "facts": facts}
+
+
+def should_synthesize_answer(reader: Any, *, override: bool | None = None) -> bool:
+    """Decide whether Stage 3 should call the model for answer prose or use deterministic search_answer().
+
+    Dedicated small planner-only GGUFs (filenames containing 'planner') default to deterministic
+    Stage-3 synthesis for zero latency and zero numerical hallucination, unless overridden via
+    CONTINUUM_SYNTHESIZE_ANSWER=1.
+    """
+    if reader is None:
+        return False
+    if override is not None:
+        return override
+    env = os.environ.get("CONTINUUM_SYNTHESIZE_ANSWER", "").strip().lower()
+    if env in ("0", "false", "no", "off"):
+        return False
+    if env in ("1", "true", "yes", "on"):
+        return True
+    fname = (getattr(reader, "file_name", None) or "").lower()
+    if "planner" in fname:
+        return False
+    return True
 
 
 def synthesize_answer(

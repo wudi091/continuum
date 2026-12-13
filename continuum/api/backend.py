@@ -77,7 +77,7 @@ from continuum.retrieval.query_templates import (
     resolve_explicit_template,
 )
 from continuum.retrieval.record_search import fallback_search
-from continuum.retrieval.search_answer import synthesize_answer
+from continuum.retrieval.search_answer import should_synthesize_answer, synthesize_answer
 from continuum.retrieval.search_models import SearchModelError, SearchModels
 from continuum.retrieval.source_evidence import EvidenceMode, EvidenceSource, SourceEvidenceReader, recap, select_subjects, verdict
 from continuum.retrieval.structured_runtime import PlanningUnavailable, StructuredPlanner
@@ -2398,9 +2398,10 @@ def create_backend_app(
         started = time.perf_counter()
         result = run_search(req, request, client, trace)
         retrieved = time.perf_counter()
+        active_reader = evidence_reader or state.intent_reader
         answer_fn = (
             planner.complete_ephemeral
-            if not req.lexical_only and (evidence_reader or state.intent_reader)
+            if not req.lexical_only and should_synthesize_answer(active_reader)
             else None
         )
         question_for_answer = req.query.strip() or f"执行预设模板 {req.template}"

@@ -20,7 +20,7 @@ from continuum.retrieval.intent_reader import SearchIntentReader
 from continuum.retrieval.query_planner import build_table_catalog, execute_unified_plan, plan_unified_query
 from continuum.retrieval.query_templates import match_preset_template, resolve_explicit_template
 from continuum.retrieval.record_search import fallback_search
-from continuum.retrieval.search_answer import synthesize_answer
+from continuum.retrieval.search_answer import should_synthesize_answer, synthesize_answer
 from continuum.retrieval.structured_runtime import PlanningUnavailable, StructuredPlanner
 from continuum.vault.store import VaultStore
 
@@ -221,11 +221,15 @@ class ContinuumMCPGateway:
 
         query_text = (query or "").strip()
         catalog = build_table_catalog(self.index.list_table_schemas(eff_domains, kind=kind))
-        answer_fn = (
-            self.planner.complete_ephemeral
-            if self.planner is not None
-            else (self.intent_reader.complete_json if self.intent_reader is not None else None)
-        )
+        active_reader = self.intent_reader
+        if should_synthesize_answer(active_reader) and (self.planner is not None or active_reader is not None):
+            answer_fn = (
+                self.planner.complete_ephemeral
+                if self.planner is not None
+                else active_reader.complete_json
+            )
+        else:
+            answer_fn = None
 
         report_client = AppClientRecord(
             app_id=caller, name=caller, client_kind="mcp",

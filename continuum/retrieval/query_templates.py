@@ -197,11 +197,44 @@ def _match_single_table(norm_text: str, catalog: TableCatalog) -> tuple[str, Reg
         best = max((len(_norm(n)) for n in names if _norm(n) and _norm(n) in norm_text), default=0)
         if best > 0:
             hits.append((best, tid, tbl))
-    if not hits:
+    # Never hijack cross-table questions (e.g. "从上次A到上次B隔几天")
+    if len(hits) != 1:
         return None
-    top_len = max(h[0] for h in hits)
-    best_hits = [(tid, tbl) for length, tid, tbl in hits if length == top_len]
-    return best_hits[0] if len(best_hits) == 1 else None
+    _, tid, tbl = hits[0]
+    return tid, tbl
+
+
+_FILLER_RE = re.compile(
+    r"一共|总共|合计|总计|总数|次数|记录|多少|几个|几次|几条|几笔|几回|几场|几趟|"
+    r"最近|最后|最新|最早|第一次|首次|上次|上回|上上次|倒数第[一二两三\d]+|"
+    r"一?[次回条笔场趟个]|的|了|有|在|是|呢|啊|吗|吧|么|我|过|花|用|跑|飞|看|睡|吃|做|买"
+)
+
+
+def _has_unhandled_filter_cue(norm_stripped: str, tbl: RegisteredTable, matched_words: list[str]) -> bool:
+    """Return True if the question likely contains an enum/boolean/qualifier filter that Stage 1 cannot bind."""
+    props = tbl.definition.data_schema.get("properties", {})
+    table_names = {_norm(n) for n in (table_label(tbl), *tbl.definition.search_aliases, tbl.kind) if _norm(n)}
+    has_filterable = False
+    for prop in props.values():
+        if not isinstance(prop, dict):
+            continue
+        if prop.get("type") == "boolean":
+            has_filterable = True
+        enums = prop.get("enum")
+        if isinstance(enums, list) and enums:
+            has_filterable = True
+            for val in enums:
+                nv = _norm(str(val))
+                if nv and len(nv) >= 2 and nv not in table_names and nv in norm_stripped:
+                    return True
+    if not has_filterable:
+        return False
+    rem = norm_stripped
+    for w in sorted(set(table_names) | {_norm(x) for x in matched_words if _norm(x)}, key=len, reverse=True):
+        rem = rem.replace(w, "")
+    rem = _FILLER_RE.sub("", rem)
+    return len(rem) >= 2
 
 
 def match_preset_template(
@@ -299,6 +332,8 @@ def match_preset_template(
             order, take = "earliest", 1
         if sf.single_record and not (order in ("latest", "earliest") and take == 1):
             return None
+        if _has_unhandled_filter_cue(norm_stripped, tbl, [sf.description, sf.sum_unit or "", summary_contains]):
+            return None
         return UnifiedPlanDraft(
             mode="sum", table=tid, dates=date_ids, order=order, take=take, offset=offset,
             measure=fname, summary_contains=summary_contains,
@@ -310,6 +345,8 @@ def match_preset_template(
 
     # Built-in: count records
     if _COUNT_RE.search(norm_stripped):
+        if _has_unhandled_filter_cue(norm_stripped, tbl, [summary_contains]):
+            return None
         return UnifiedPlanDraft(
             mode="count", table=tid, dates=date_ids, summary_contains=summary_contains,
         ), date_map, "builtin:count"
