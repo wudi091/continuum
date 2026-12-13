@@ -74,7 +74,6 @@ from continuum.retrieval.intent_reader import SearchIntentReader, SearchModel
 from continuum.retrieval.record_search import lookup_records
 from continuum.retrieval.report_intent import expand_followup, report_dimension
 from continuum.retrieval.calendar import search_bound, search_range, search_timezone
-from continuum.retrieval.opengym_evidence import opengym_evidence_fields
 from continuum.retrieval.search_answer import search_answer
 from continuum.retrieval.search_models import SearchModelError, SearchModels
 from continuum.retrieval.source_evidence import EvidenceMode, EvidenceSource, SourceEvidenceReader, recap, select_subjects, verdict
@@ -2675,14 +2674,7 @@ def run_server() -> None:
     host = os.environ.get("CONTINUUM_HOST", "127.0.0.1")
     port = int(os.environ.get("CONTINUUM_PORT", "8765"))
     enable_sem = os.environ.get("CONTINUUM_ENABLE_SEMANTIC", "1").strip() != "0"
-    catalogue_path = os.environ.get("CONTINUUM_OPENGYM_CATALOGUE", "").strip()
-    fields = None
-    if catalogue_path:
-        names = json.loads(Path(catalogue_path).expanduser().read_text(encoding="utf-8-sig"))
-        if not isinstance(names, dict) or not names or not all(isinstance(name, str) and name.strip() for name in names.values()):
-            raise ValueError("CONTINUUM_OPENGYM_CATALOGUE must name a JSON object mapping exercise IDs to names")
-        fields = opengym_evidence_fields(names)
-    app = create_backend_app(enable_semantic_search=enable_sem, evidence_fields=fields,
+    app = create_backend_app(enable_semantic_search=enable_sem,
                              structured_prewarm=os.environ.get("CONTINUUM_SEARCH_PREWARM", "1") != "0",
                              structured_timeout=float(os.environ.get("CONTINUUM_STRUCTURED_TIMEOUT", "18")),
                              structured_record_limit=int(os.environ.get("CONTINUUM_STRUCTURED_RECORD_LIMIT", "2048")))

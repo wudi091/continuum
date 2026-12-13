@@ -12,13 +12,11 @@ from continuum.domain.table_schema import RegisteredTable
 from continuum.index.sqlite_index import SQLiteReadIndex
 from continuum.retrieval.calendar import DAY_PART, calendar_mentions, resolve_calendar, search_timezone
 from continuum.retrieval.event_interval import DAY_MEASURE, DayDifference, interval_operands
-from continuum.retrieval.opengym_evidence import opengym_view
 from continuum.retrieval.structured_evidence import _integer
 from continuum.retrieval.structured_query import StructuredQuery
 from continuum.retrieval.table_fields import TableView, table_fields
 
 
-_ADAPTERS = {"workout": opengym_view}
 _NUMBER = r"(?:[1-9]\d{0,2}|[一二两三四五六七八九]?十[一二三四五六七八九]?|[一二两三四五六七八九])"
 _UNIT = r"[次回条笔场份篇项个趟]"
 _ORDER = re.compile(
@@ -49,14 +47,12 @@ def _compact(text: str) -> str:
 
 
 def table_view(table: RegisteredTable) -> TableView:
-    adapter = _ADAPTERS.get(table.domain)
-    native = adapter(table) if adapter else None
-    return native or TableView()
+    return TableView.from_table(table)
 
 
 def table_label(table: RegisteredTable) -> str:
     definition = table.definition
-    names = definition.search_aliases or table_view(table).aliases
+    names = definition.search_aliases
     return definition.data_schema.get("title") or (names[0] if names else "")
 
 
@@ -119,7 +115,7 @@ def _relative_order(text: str) -> str:
 
 
 def _unit_question(unit: str) -> re.Pattern:
-    suffix = {"个动作": r"[个项]动作", "小时": "个?小时"}.get(unit, re.escape(unit))
+    suffix = {"小时": "个?小时"}.get(unit, re.escape(unit))
     return re.compile(r"(?:多少|几)" + suffix)
 
 
@@ -128,7 +124,7 @@ def _measure_query(text: str, table: RegisteredTable, base: StructuredQuery, ali
     total = _TOTAL.search(text)
     if not total and not _QUANTITY.search(text) and not _ORDER.search(text):
         return None
-    fields = [(spec, (spec.description,)) for spec in base.view.measures]
+    fields = []
     properties = table.definition.data_schema["properties"]
     for key, spec in table_fields([table]).items():
         name = key.split("/", 2)[2]
@@ -152,9 +148,6 @@ def _measure_query(text: str, table: RegisteredTable, base: StructuredQuery, ali
         choices = "、".join(spec.description for spec, _, _ in matches[:4])
         return replace(base, clarification=f"请指定一个统计指标，可选{choices}。")
     spec, label, quantity = matches[0]
-    # A session title can select records but cannot attribute individual sets to a muscle.
-    if base.summary_contains and spec in base.view.measures:
-        return replace(base, clarification=f"摘要中的“{base.summary_contains}”只能筛选记录，无法确定其中哪些项目应计入{spec.description}。")
     text = quantity.sub("", text, count=1)
     if label:
         text = text.replace(label[0], "", 1)
@@ -185,7 +178,7 @@ def _compile(
     if not windows and ("之前的" in text or "之后的" in text):
         text = _relative_order(text)
     terms = set()
-    topics = (*view.summary_terms, *table.definition.search_summary_terms)
+    topics = view.summary_terms
     if topics:
         pattern = _words(topics)
         literals = {_compact(topic): topic for topic in topics}
@@ -220,7 +213,7 @@ def _compile(
         return replace(base, clarification="这里的时间取决于另一条记录，请指定要查询的起止日期。")
     if len(windows) > 1 or len(terms) > 1 or _UNSUPPORTED.search(text) or DAY_MEASURE.search(text):
         return base
-    if view.measures or table.definition.search_fields:
+    if table.definition.search_fields:
         measure = _measure_query(text, table, base, aliases)
         if measure:
             return measure
@@ -321,7 +314,7 @@ def _candidates(
     for table in tables:
         view = table_view(table)
         definition = table.definition
-        names = (table.kind, definition.data_schema.get("title", ""), *definition.search_aliases, *view.aliases)
+        names = (table.kind, definition.data_schema.get("title", ""), *view.aliases)
         units = tuple(spec.sum_unit for spec in definition.search_fields.values() if spec.sum_unit)
         masked, size = _bind_activity(text, names, units)
         if size < longest or (not size and not implicit):
@@ -336,8 +329,7 @@ def _candidates(
             return []
         choices = []
         for table in tables:
-            specs = (*table_view(table).measures, *table.definition.search_fields.values())
-            units = {_compact(spec.sum_unit) for spec in specs if spec.sum_unit}
+            units = {_compact(spec.sum_unit) for spec in table.definition.search_fields.values() if spec.sum_unit}
             if any(_unit_question(unit).search(text) for unit in units if not re.fullmatch(_UNIT, unit)):
                 choices.append(StructuredQuery("clarify", table.domain, table.kind, (), "all", (), source="schema",
                                                clarification="只识别到计量单位，请写明要查询的记录类型和指标。"))

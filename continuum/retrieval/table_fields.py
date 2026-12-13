@@ -1,4 +1,4 @@
-"""Translate installed table contracts into the same fields as native data adapters."""
+"""Translate installed table contracts into structured retrieval fields and views."""
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -19,14 +19,22 @@ _OPERATIONS = {
 
 @dataclass(frozen=True)
 class TableView:
-    """Optional native semantics for a registered table with an opaque payload."""
+    """Declarative search semantics derived from a registered table definition."""
 
     aliases: tuple[str, ...] = ()
     role: RecordRole | None = None
-    projection: EvidenceField | None = None
     summary_terms: tuple[str, ...] = ()
     summary_aspects: tuple[str, ...] = ()
-    measures: tuple[EvidenceField, ...] = ()
+
+    @classmethod
+    def from_table(cls, table: RegisteredTable) -> "TableView":
+        definition = table.definition
+        return cls(
+            aliases=tuple(definition.search_aliases),
+            role=definition.search_role,
+            summary_terms=tuple(definition.search_summary_terms),
+            summary_aspects=tuple(definition.search_summary_aspects),
+        )
 
 
 def _observe(name: str, record: Mapping[str, Any], member: str) -> FieldObservation | None:
@@ -46,6 +54,6 @@ def table_fields(tables: Iterable[RegisteredTable]) -> dict[str, EvidenceField]:
             key = f"{table.domain}/{table.kind}/{name}"
             fields[key] = EvidenceField(
                 table.domain, table.kind, spec.description, _OPERATIONS[properties[name]["type"]],
-                partial(_observe, name), sum_unit=spec.sum_unit,
+                partial(_observe, name), sum_unit=spec.sum_unit, single_record=spec.single_record,
             )
     return fields

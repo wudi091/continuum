@@ -121,8 +121,6 @@ class StructuredQuery:
     def projector(self, fields: Mapping[str, EvidenceField]) -> Callable | None:
         specs = [spec for spec in fields.values() if spec.project is not None
                  and (spec.domain, spec.kind) == (self.domain, self.kind)]
-        if not specs and self.view and self.view.projection:
-            specs.append(self.view.projection)
         if not specs:
             return None
 

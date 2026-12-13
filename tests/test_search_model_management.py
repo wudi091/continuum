@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from continuum.api.backend import create_backend_app
 from continuum.inference import devices
 from continuum.retrieval import intent_reader, search_models
-from continuum.retrieval.opengym_evidence import opengym_evidence_fields
+from continuum.retrieval.structured_evidence import EvidenceField, FieldObservation
 
 
 MODELS = "/v1/search/models"
@@ -286,7 +286,12 @@ def test_live_switch_waits_for_inference_and_replaces_cached_plans(tmp_path, mon
     for name in ("first.gguf", "second.gguf", "broken.gguf"):
         (library / name).write_bytes(GGUF)
     data = tmp_path / "data"
-    fields = opengym_evidence_fields({"0025": "杠铃平板卧推"})
+    fields = {
+        "session.title": EvidenceField(
+            "workout", "session", "记录标题", ("contains",),
+            lambda rec, _: FieldObservation(rec["summary"], ("/summary",)) if rec.get("summary") else None,
+        ),
+    }
 
     def make_app():
         return create_backend_app(data, models_dir=library, admin_token="model-admin", evidence_fields=fields,

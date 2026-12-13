@@ -118,14 +118,7 @@ def _events(plan: dict, rows: list[dict], count: int) -> str:
     first = subject + (f"是在 {when}" if when else "")
     if title:
         first += ("，摘要写的是" if plan.get("summary_aspect") else "，内容是") + title
-    sets = row.get("completed_sets")
-    if not sets:
-        return first + ("。这次没有已完成的组。" if sets == 0 else "。")
-    names = [item["name"] for item in row["exercises"]]
-    if len(names) > 6:
-        return f"{first}。你做了{'、'.join(names[:5])}等 {len(names)} 个动作，共完成 {sets} 组。"
-    actions = "、".join(names[:-1]) + "和" + names[-1] if len(names) > 1 else names[0]
-    return f"{first}。你做了{actions}，共 {len(names)} 个动作、{sets} 组。"
+    return first + "。"
 
 
 def _sum(plan: dict, facts: dict, rows: list[dict]) -> str:
@@ -134,8 +127,6 @@ def _sum(plan: dict, facts: dict, rows: list[dict]) -> str:
     when = _when(rows[0], ZoneInfo(plan["timezone"])) if plan.get("take") == 1 else ""
     if when:
         subject += f"是在 {when}，"
-    if "completed_sets" in rows[0] and metric in ("组数", "动作数"):
-        return f"{subject}共完成了 {value} {unit}。"
     if when:
         return f"{subject}{metric}为 {value} {unit}。"
     if metric == unit + "数":

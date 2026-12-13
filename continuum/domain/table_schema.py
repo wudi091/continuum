@@ -10,6 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 from referencing import Registry
 from referencing.jsonschema import DRAFT202012
 
+from continuum.domain.models import RecordRole
+
 
 EvidenceState = Literal["planned", "completed", "cancelled"]
 SearchTerm = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
@@ -33,6 +35,7 @@ class SearchField(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     description: str = Field(min_length=1, max_length=160)
     sum_unit: str | None = Field(default=None, min_length=1, max_length=24)
+    single_record: bool = False
 
 
 class TableDefinition(BaseModel):
@@ -42,11 +45,15 @@ class TableDefinition(BaseModel):
 
     data_schema: dict[str, Any]
     references: dict[str, str] = Field(default_factory=dict)
+    search_role: RecordRole | None = None
     search_aliases: list[SearchTerm] = Field(
         default_factory=list, max_length=32, description="Names and verbs referring to records of this table.",
     )
     search_summary_terms: list[SearchTerm] = Field(
         default_factory=list, max_length=128, description="Literal topics that can filter the visible record summary.",
+    )
+    search_summary_aspects: list[SearchTerm] = Field(
+        default_factory=list, max_length=32, description="Aspect nouns referring to the visible record summary.",
     )
     search_fields: dict[str, SearchField] = Field(default_factory=dict)
     search_evidence: dict[EvidenceState, dict[str, str | int | float | bool | None]] = Field(
@@ -83,6 +90,8 @@ class TableDefinition(BaseModel):
                 raise ValueError(f"Search field '{name}' must be a declared string, integer or boolean")
             if spec.sum_unit and field_type != "integer":
                 raise ValueError(f"Only integer fields can be summed: {name}")
+            if spec.single_record and not spec.sum_unit:
+                raise ValueError(f"single_record requires sum_unit: {name}")
         for field in self.references:
             rule = properties[field]
             field_type = rule.get("type") if isinstance(rule, dict) else None
@@ -124,8 +133,10 @@ class TableDefinition(BaseModel):
         return (
             json.dumps(previous.data_schema, sort_keys=True) == json.dumps(restricted, sort_keys=True)
             and {key: value for key, value in self.references.items() if key in fields} == previous.references
+            and previous.search_role in (None, self.search_role)
             and set(previous.search_aliases).issubset(self.search_aliases)
             and set(previous.search_summary_terms).issubset(self.search_summary_terms)
+            and set(previous.search_summary_aspects).issubset(self.search_summary_aspects)
             and all(self.search_fields.get(key) == value for key, value in previous.search_fields.items())
             and Draft202012Validator({"const": previous.search_evidence}).is_valid({
                 key: self.search_evidence[key] for key in previous.search_evidence.keys() & self.search_evidence.keys()

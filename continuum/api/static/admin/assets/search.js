@@ -217,8 +217,7 @@ function evidenceDetails(step, rows, answer, mode) {
       const parts = [item.date || (row && recordDate(row)), row && recordName(row), item.entity_id];
       if (item.value != null) parts.push(item.value + " " + answer.unit);
       if (mode === "hybrid" && item.score != null) parts.push("排序得分 " + item.score);
-      const fields = row?.exercises?.map(exercise => exercise.name + " " + exercise.sets + " 组 · " + exercise.pointers.join("、"));
-      return [parts.filter(Boolean).join(" · "), item.pointers?.join("、"), row?.match_quote, ...(fields || [])]
+      return [parts.filter(Boolean).join(" · "), item.pointers?.join("、"), row?.match_quote]
         .filter(Boolean).join("\n");
     });
     return lines.join("\n\n");
@@ -235,12 +234,6 @@ function calculation(answer, rows) {
     return answer.label + " · " + terms + " = " + answer.value + " " + answer.unit;
   }
   if (answer.operation === "count") return "按符合条件的记录总数计数，共 " + answer.value + " 条。";
-  const row = rows[0];
-  if (rows.length === 1 && row.completed_sets != null && row.exercises?.length &&
-      (answer.operation === "list" || answer.unit === "组")) {
-    const sets = row.exercises.map(item => item.name + " " + item.sets);
-    return "只计已完成的组 · " + sets.join(" + ") + " = " + row.completed_sets + " 组";
-  }
   if (answer.operation === "sum" && answer.value != null) return answer.label + "取值为 " + answer.value + " " + answer.unit;
 }
 
@@ -455,11 +448,6 @@ function renderDetail(row, item) {
       ["记录版本", row.revision != null ? "修订 " + row.revision + " / 档案 v" + row.archive_version : ""],
       ["计入合计", Number.isInteger(row.measure?.value) ? `${row.measure.value} ${shown?.result.structured?.unit || ""}` : ""]]));
     detail.append(lines);
-    if (row.exercises?.length) {
-      const list = element("ul");
-      list.append(...row.exercises.map((exercise) => element("li", `${exercise.name}　${exercise.sets} 组`)));
-      detail.append(element("h3", "完成的动作"), list);
-    }
     if (row.summary && row.summary !== row.match_quote && row.summary !== recordName(row)) {
       const source = element("details", "", "source");
       source.append(element("summary", "查看原文摘要"), element("p", row.summary, "source-text"));
