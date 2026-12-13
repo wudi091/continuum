@@ -78,7 +78,7 @@ from continuum.retrieval.opengym_evidence import opengym_evidence_fields
 from continuum.retrieval.search_models import SearchModelError, SearchModels
 from continuum.retrieval.source_evidence import EvidenceMode, EvidenceSource, SourceEvidenceReader, recap, select_subjects, verdict
 from continuum.retrieval.structured_evidence import EvidenceField, field_citations, plan_field_query
-from continuum.retrieval.structured_query import StructuredQuery, execute_structured_query
+from continuum.retrieval.structured_query import StructuredQuery, query_structured_records
 from continuum.retrieval.structured_runtime import PlanningUnavailable, StructuredPlanner
 from continuum.retrieval.table_fields import table_fields
 from continuum.retrieval.table_query import table_choices, table_label, table_query_candidates
@@ -1009,6 +1009,7 @@ def create_backend_app(
         get_current_app=get_current_app,
         serialize_record=_serialize_record,
         search_reader=mcp_search_reader,
+        structured_record_limit=structured_record_limit,
     )
 
     def serialized_write(*, recover_index: bool = True) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
@@ -2435,24 +2436,12 @@ def create_backend_app(
         if plan is not None:
             selection, search_plan = plan.selection(req.query, zone, bounds, roles, req.evidence)
             roles = selection["roles"]
-            paged_list = plan.order == "all" and not plan.filters and plan.measure is None
-            scan = not paged_list and (plan.order == "all" or bool(plan.filters))
-            read_limit = structured_record_limit if scan else plan.page_size(req.top_k)
-            events, available, _ = state.index.query_records(
-                **selection, archive_version=version, max_privacy_level=client.max_privacy_level,
-                limit=read_limit, count_total=scan or paged_list,
+            selection["archive_version"] = version
+            structured, results, redacted_total = query_structured_records(
+                state.index, plan, selection, client.max_privacy_level, req.top_k,
+                lambda event: _serialize_record(event, client), scan_limit=structured_record_limit,
+                project_record=plan.projector(fields),
             )
-            if scan and available > read_limit:
-                structured["reason"] = "range_too_large"
-            else:
-                structured, results, redacted_total = execute_structured_query(
-                    plan, (_serialize_record(event, client) for event in events), req.top_k,
-                    project_record=plan.projector(fields),
-                )
-                if paged_list:
-                    structured["matched_records"] = available
-                if plan.mode == "count":
-                    structured.update(value=available, unit="条")
 
         structured["elapsed_ms"] = round((time.perf_counter() - started) * 1000)
         state.index.record_audit(
@@ -2487,7 +2476,9 @@ def create_backend_app(
                 if not dimension:
                     candidates = table_query_candidates(state.index, req.query, eff_domains, req.kind, req.timezone,
                                                         state.get_retrieval_models)
-                    if can_report and isinstance(candidates, list) and all(p.mode == "clarify" for p in candidates):
+                    if can_report and isinstance(candidates, list) and all(
+                        p.mode == "clarify" and not p.clarification for p in candidates
+                    ):
                         dimension = report_dimension(question, lambda: state.index.list_table_schemas(eff_domains))
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc

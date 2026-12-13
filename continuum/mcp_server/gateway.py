@@ -19,6 +19,7 @@ from continuum.retrieval.calendar import search_range, search_timezone
 from continuum.retrieval.event_interval import DayDifference
 from continuum.retrieval.intent_reader import SearchIntentReader
 from continuum.retrieval.record_search import lookup_records
+from continuum.retrieval.structured_query import query_structured_records
 from continuum.retrieval.table_query import table_choices, table_query_candidates
 from continuum.vault.store import VaultStore
 
@@ -78,6 +79,7 @@ class ContinuumMCPGateway:
         reranker: Any | None = None,
         intent_reader: SearchIntentReader | None = None,
         caller_policies: dict[str, PrivacyLevel] | None = None,
+        structured_record_limit: int = 2048,
     ) -> None:
         self.vault = vault
         self.index = index
@@ -85,6 +87,7 @@ class ContinuumMCPGateway:
         self.embedder = embedder
         self.reranker = reranker
         self.intent_reader = intent_reader
+        self.structured_record_limit = structured_record_limit
         self.caller_policies = dict(DEFAULT_CALLER_POLICIES)
         if caller_policies:
             self.caller_policies.update(caller_policies)
@@ -203,6 +206,7 @@ class ContinuumMCPGateway:
         candidates = table_query_candidates(self.index, query or "", eff_domains, kind, timezone_name,
                                             lambda: (self.embedder, self.reranker))
         structured = None
+        items: list[dict[str, Any]] = []
         if isinstance(candidates, DayDifference):
             zone = search_timezone(timezone_name)
             search_plan, structured, pairs, blocked_count = candidates.execute(
@@ -220,17 +224,12 @@ class ContinuumMCPGateway:
             zone = search_timezone(timezone_name)
             selection, search_plan = ordered.selection(query, zone, search_range(start, end, zone), default_roles, evidence)
             selection.update(tags=tags, archive_version=target_ver)
-            events, visible, _ = self.index.query_records(
-                **selection, max_privacy_level=priv_floor, limit=ordered.page_size(clamped_limit),
-                count_total=ordered.order == "all" or priv_floor > PrivacyLevel.L0_LOCAL_ONLY,
+            mode, matched = "structured", []
+            structured, items, blocked_count = query_structured_records(
+                self.index, ordered, selection, priv_floor, clamped_limit,
+                lambda event: self._sanitize_event_for_caller(event, priv_floor),
+                scan_limit=self.structured_record_limit, count_redactions=True,
             )
-            structured = dict(operation=ordered.mode, matched_records=visible if ordered.order == "all" else len(events))
-            if ordered.mode == "count":
-                structured.update(value=visible, unit="条")
-            mode, matched, blocked_count = "structured", [(event, None) for event in events], 0
-            if priv_floor > PrivacyLevel.L0_LOCAL_ONLY and not ordered.summary_contains:
-                _, total, _ = self.index.query_records(**selection, limit=0)
-                blocked_count = total - visible
         else:
             plan, (mode, matched, blocked_count) = lookup_records(
                 self.index, query or "", start=start, end=end, timezone_name=timezone_name, evidence=evidence,
@@ -242,7 +241,6 @@ class ContinuumMCPGateway:
             )
             search_plan = plan.model_dump(mode="json")
 
-        items: list[dict[str, Any]] = []
         field_redactions = 0
         for ev, score in matched:
             obj, r_cnt = self._sanitize_event_for_caller(ev, priv_floor)
@@ -254,7 +252,7 @@ class ContinuumMCPGateway:
             field_redactions += r_cnt
 
         total_redacted = blocked_count + field_redactions
-        returned_ids = [ev.event_id for ev, _ in matched]
+        returned_ids = [row["event_id"] for row in items]
         if structured and structured.get("contributors"):
             returned_ids = [row["event_id"] for row in structured["contributors"]]
         self.index.record_audit(

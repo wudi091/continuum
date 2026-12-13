@@ -25,6 +25,8 @@ class TableView:
     role: RecordRole | None = None
     projection: EvidenceField | None = None
     summary_terms: tuple[str, ...] = ()
+    summary_aspects: tuple[str, ...] = ()
+    measures: tuple[EvidenceField, ...] = ()
 
 
 def _observe(name: str, record: Mapping[str, Any], member: str) -> FieldObservation | None:

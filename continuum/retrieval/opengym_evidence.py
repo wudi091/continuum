@@ -39,6 +39,13 @@ def _weighing(record: Mapping[str, Any], member: str) -> FieldObservation | None
     return FieldObservation(True, (*timestamp.pointers, "/data/value/w"))
 
 
+def _done_sets(entry: dict[str, Any]) -> int | None:
+    sets = entry.get("sets")
+    if not isinstance(sets, list) or any(not isinstance(row, dict) or type(row.get("done")) is not bool for row in sets):
+        return None
+    return sum(item["done"] for item in sets)
+
+
 def _exercise(
     measure: Literal["logged", "performed", "sets"], record: Mapping[str, Any], member: str,
 ) -> FieldObservation | None:
@@ -53,10 +60,10 @@ def _exercise(
     paths = []
     completed = 0
     for i, entry in found:
-        sets = entry.get("sets")
-        if not isinstance(sets, list) or any(not isinstance(row, dict) or type(row.get("done")) is not bool for row in sets):
+        count = _done_sets(entry)
+        if count is None:
             return None
-        completed += sum(item["done"] for item in sets)
+        completed += count
         paths.extend((f"/data/value/entries/{i}/id", f"/data/value/entries/{i}/sets"))
     return FieldObservation(bool(completed) if measure == "performed" else completed, tuple(paths))
 
@@ -102,11 +109,40 @@ def _session_detail(record: Mapping[str, Any], spec: EvidenceField) -> dict[str,
     return detail
 
 
+_SESSION_SETS = opengym_evidence_fields({})["session.sets"]
+
+
+def _completed(metric: Literal["sets", "exercises"], record: Mapping[str, Any], _member: str) -> FieldObservation | None:
+    # A total over many sessions only needs a single pass per record, without rendering each exercise.
+    entries = _data(record).get("entries")
+    if not isinstance(entries, list) or not entries:
+        return None
+    exercises = set()
+    total = 0
+    for entry in entries:
+        if not isinstance(entry, dict) or not isinstance(entry.get("id"), str) or not entry["id"].strip():
+            return None
+        count = _done_sets(entry)
+        if count is None:
+            return None
+        if count:
+            exercises.add(entry["id"])
+            total += count
+    value = total if metric == "sets" else len(exercises)
+    return FieldObservation(value, ("/data/value/entries",))
+
+
 _VIEWS = {
     "session": TableView(
         ("训练", "锻炼", "健身", "健身房", "练", "练习", "撸铁", "运动", "workout"), RecordRole.FACT,
-        opengym_evidence_fields({})["session.sets"],
+        _SESSION_SETS,
         summary_terms=("推日", "拉日", "腿日", "全身", "上肢", "下肢", "胸", "肩", "背", "腿", "腹", "臀", "二头", "三头"),
+        summary_aspects=("部位", "肌肉", "肌群"),
+        measures=(
+            EvidenceField("workout", "session", "组数", (), partial(_completed, "sets"), sum_unit="组"),
+            EvidenceField("workout", "session", "动作数", (), partial(_completed, "exercises"),
+                          sum_unit="个动作", single_record=True),
+        ),
     ),
     "weigh_in": TableView(("称重", "称体重", "体重"), RecordRole.FACT),
     "routine": TableView(("训练模板", "模板"), RecordRole.ENTITY),

@@ -103,6 +103,66 @@ def test_table_order_uses_authorized_contracts_without_a_model(tmp_path):
         assert client.post("/v1/search", headers=reader, json={"query": question, "domains": ["library"]}).status_code == 403
 
 
+def test_offline_metrics_bind_units_and_aggregate_before_pagination(tmp_path):
+    app = create_backend_app(tmp_path, admin_token="test-admin", enable_semantic_search=False,
+                             enable_background_worker=False, structured_record_limit=3)
+    with TestClient(app, headers=ADMIN) as client:
+        fields = {
+            "books": {"description": "书籍页数", "sum_unit": "页"},
+            "notes": {"description": "笔记页数", "sum_unit": "页"},
+            "minutes": {"description": "阅读时长", "sum_unit": "分钟"},
+        }
+        table = {"data_schema": {"type": "object", "properties": dict.fromkeys(fields, {"type": "integer"})},
+                 "search_aliases": ["阅读", "看书"], "search_fields": fields}
+        client.put("/v1/apps/reader/installation", json={
+            "name": "Reader", "domain": "library", "tables": {"visit": table},
+        }).raise_for_status()
+
+        def write(day, data):
+            response = client.post("/v1/records", json={
+                "domain": "library", "kind": "visit", "entity_id": f"book-{day}", "occurred_at": f"2026-12-{day:02d}",
+                "data": data,
+            })
+            response.raise_for_status()
+            return response.json()["archive_version"]
+
+        def ask(query, **kwargs):
+            result = client.post("/v1/search", json={"query": query, "top_k": 1, **kwargs})
+            result.raise_for_status()
+            return result.json()["structured"]
+
+        write(1, {"books": 80, "notes": 2, "minutes": 56})
+        write(5, {"books": 15, "notes": 1, "minutes": 0})
+        snapshot = write(3, {"books": 5, "notes": 3, "minutes": 8})
+        query = "最近两次阅读一共多少分钟"
+        result = ask(query)
+        assert result["value"] == 8 and result["matched_records"] == 2
+        assert app.state.backend.index.list_audit_logs(limit=1)[0].returned_ids == ["book-5", "book-3"]
+        assert ask("上次看书多少分钟")["value"] == 0
+        assert ask("上次阅读的时候一共多少分钟")["value"] == 0
+        assert ask("上上次看书的阅读时长是多少")["value"] == 8
+        assert ask("2026年12月阅读了多少分钟")["value"] == 64
+        assert ask("阅读书籍页数合计多少页")["value"] == 100
+        assert ask("阅读笔记页数合计是多少", end="2026-12-03")["value"] == 5
+        assert ask("阅读总计多少页")["reason"] == "uncertain_conditions"
+        assert ask("最近两次阅读平均多少分钟")["reason"] == "uncertain_conditions"
+        assert ask("本月阅读了几次科幻小说")["reason"] == "uncertain_conditions"
+        assert ask("上次看书是在哪里")["reason"] == "uncertain_conditions"
+        assert ask("最近阅读这本书的日期")["reason"] == "uncertain_conditions"
+        assert ask(query, start="2026-12-05")["reason"] == "insufficient_records"
+        state = app.state.backend
+        gateway = ContinuumMCPGateway(vault=state.vault, index=state.index)
+        mcp = gateway.search(caller="local_trusted", query=query, limit=1)
+        citations = mcp["structured"]["contributors"]
+        assert mcp["count"] == 1 and mcp["structured"]["value"] == 8
+        assert citations[0]["pointers"] == ("/payload/minutes", "/event_type", "/event_time_start")
+        assert state.index.list_audit_logs(limit=1)[0].returned_ids == [row["event_id"] for row in citations]
+        write(6, {"books": 1})
+        assert ask(query)["reason"] == "missing_evidence"
+        assert ask(query, version=snapshot)["value"] == 8
+        assert ask("阅读时长总计多少分钟")["reason"] == "range_too_large"
+
+
 def test_installed_fields_and_local_ids_are_scoped_per_domain(tmp_path):
     seen = []
 

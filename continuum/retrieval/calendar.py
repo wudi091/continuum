@@ -17,10 +17,10 @@ _WEEKDAYS = "一二三四五六日"
 _CHINESE_DIGITS = dict(zip("零一二三四五六七八九", range(10))) | {"〇": 0, "两": 2}
 _UNITS = {"十": 10, "百": 100, "千": 1000}
 _CHINESE_NUMERALS = _CHINESE_DIGITS.keys() | _UNITS.keys()
-_NUMERALS = re.compile(r"[零〇一二两三四五六七八九十百千]+(?=年|月|日|号|个?[天周])")
+_NUMERALS = re.compile(r"[零〇一二两三四五六七八九十百千]+(?=年|个?月|日|号|个?[天周])")
 _ABSOLUTE = re.compile(r"(?:(?P<year>[0-9]{4}年|[前去今明后]年))?(?P<month>[0-9]{1,2})月(?:(?P<day>[0-9]{1,2})日)?")
 _ISO_DATE = re.compile(r"(?:([0-9]{4})[-/])?([0-9]{1,2})[-/]([0-9]{1,2})")
-_ROLLING = re.compile(r"(最近|过去|近|未来|接下来)([1-9][0-9]{0,2})个?([天周])")
+_ROLLING = re.compile(r"(最近|过去|近|未来|接下来)([1-9][0-9]{0,2})(个?[天周]|个月)")
 _ENGLISH_DATE_WORDS = {
     "day before yesterday": "前天", "day after tomorrow": "后天",
     "yesterday": "昨天", "today": "今天", "tomorrow": "明天",
@@ -154,8 +154,17 @@ def _point(value: str, today: date, inherited: date | None = None) -> tuple[date
         first, last = _month(year, month + 1)
         return (first, last) if month_key == value else (last, last)
     if match := _ROLLING.fullmatch(value):
-        width = int(match[2]) * (7 if match[3] == "周" else 1) - 1
-        return (today, today + timedelta(days=width)) if match[1] in ("未来", "接下来") else (today - timedelta(days=width), today)
+        forward = match[1] in ("未来", "接下来")
+        size = int(match[2])
+        if match[3] == "个月":
+            # Include today and exclude the anniversary, clamped to the target month's last day.
+            year, month = divmod(today.year * 12 + today.month - 1 + (size if forward else -size), 12)
+            edge = date(year, month + 1, min(today.day, monthrange(year, month + 1)[1]))
+            width = abs((edge - today).days)
+        else:
+            width = size * (7 if match[3].endswith("周") else 1)
+        span = timedelta(days=width - 1)
+        return (today, today + span) if forward else (today - span, today)
 
     year = inherited.year if inherited is not None else today.year
     if match := _ISO_DATE.fullmatch(value):

@@ -29,6 +29,7 @@ const queryStates = new Map([
   ["range_too_large", ["档案范围较大", "请缩小时间范围后重新查询。"]],
   ["ambiguous_filter", ["无法核实排除条件", "请写出需要排除的完整档案标题。"]],
   ["missing_evidence", ["档案证据不完整", "可查看原始记录，核对缺失的字段。"]],
+  ["insufficient_records", ["符合条件的记录不足", "可以减少要求的记录条数或扩大日期范围。"]],
   ["unsupported", ["无法执行原问题中的条件", "可改写问题，或先查看原始档案。"]],
 ]);
 
@@ -85,13 +86,16 @@ function recordName(row) {
   return /《([^》]+)》/u.exec(summary)?.[1] || summary.split(/[。！？\n]/u, 1)[0]?.trim() || row.entity_id;
 }
 
-function eventAnswer(row, timezone) {
+function eventAnswer(row, { timezone, summary_aspect }) {
   const format = { timeZone: timezone, year: "numeric", month: "2-digit" };
   if (row.time_precision !== "month") format.day = "2-digit";
   if (["second", "minute"].includes(row.time_precision)) {
     Object.assign(format, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   }
   const when = new Intl.DateTimeFormat("sv-SE", format).format(new Date(row.occurred_at));
+  if (summary_aspect) {
+    return when + " · " + (row.summary ? "档案摘要显示“" + row.summary + "”" : "缺少可核对的档案摘要");
+  }
   const parts = [when, recordName(row)];
   if (Number.isInteger(row.completed_sets)) {
     parts.push(`${row.exercises.length} 个动作`, `完成 ${row.completed_sets} 组`);
@@ -228,6 +232,7 @@ function renderPlan(body, result) {
     ["检索主题", plan.topic], ["检索方式", modes.get(result.mode)], ["档案快照", "v" + result.archive_version],
     ["问题解析", body.lexical_only ? "手动选择关键词" : intentSources.get(plan.intent_source)],
     ["记录表", plan.kind], ["排序依据", orderText(plan)], ["主题条件", summary],
+    ["统计指标", plan.measure], ["答案依据", plan.summary_aspect && `${plan.summary_aspect}按档案摘要展示`],
     ["对照记录", other && [labelDomain(other.domain), other.kind, orderText(other),
       other.summary_contains && `摘要包含“${other.summary_contains}”`, intentSources.get(other.intent_source)].filter(Boolean).join(" / ")],
     ["计算基准日", plan.as_of],
@@ -594,14 +599,18 @@ async function runSearch(body) {
     if (!Array.isArray(result?.results)) throw new Error("检索服务返回的数据不完整。");
     shown = { body, result };
     const answer = result.structured;
-    $("run-status").textContent = answer?.operation === "sum" && Number.isInteger(answer.value)
-      ? `合计 ${answer.value} ${answer.unit}（${answer.matched_records} 条档案）`
-      : result.results.length ? "显示 " + result.results.length + " 条档案" : "未找到匹配档案";
-    if (answer?.operation === "count") {
+    $("run-status").textContent = result.results.length ? "显示 " + result.results.length + " 条档案" : "未找到匹配档案";
+    if (answer?.operation === "sum" && Number.isInteger(answer.value)) {
+      const value = `${answer.value} ${answer.unit}`;
+      const single = result.search_plan.take === 1 && result.results.length === 1;
+      $("run-status").textContent = single
+        ? `${day(result.results[0].occurred_at)} · ${recordName(result.results[0])} · ${answer.label} ${value}`
+        : `${answer.label}合计 ${value}（${answer.matched_records} 条档案）`;
+    } else if (answer?.operation === "count") {
       const sample = answer.value > result.count ? `，下方显示 ${result.count} 条` : "";
       $("run-status").textContent = `共 ${answer.value} 条记录${sample}`;
     } else if (answer?.operation === "list" && result.results.length === 1 && orderText(result.search_plan)) {
-      $("run-status").textContent = eventAnswer(result.results[0], result.search_plan.timezone);
+      $("run-status").textContent = eventAnswer(result.results[0], result.search_plan);
     } else if (answer?.operation === "list" && answer.matched_records > result.count) {
       $("run-status").textContent = `共 ${answer.matched_records} 条记录，显示最近 ${result.count} 条`;
     }
@@ -624,7 +633,7 @@ async function runSearch(body) {
       $("run-status").textContent = "需要确认查询条件";
       const actions = tableActions(() => target, () => ({ ...body, version: result.archive_version || undefined }));
       setResultState(`${labelDomain(target.domain)} / ${target.kind}`,
-        "原问题有条件无法确认。可修改问题，或只按手动筛选条件重新查这张表。", actions);
+        target.clarification || "原问题有条件无法确认。可修改问题，或只按手动筛选条件重新查这张表。", actions);
     } else if (answer?.reason === "ambiguous_table") {
       $("run-status").textContent = "请选择记录来源";
       const choices = element("div", "", "report-actions");

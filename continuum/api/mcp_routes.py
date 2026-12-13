@@ -76,6 +76,7 @@ def register_mcp_routes(
     get_current_app: Callable[..., AppClientRecord],
     serialize_record: Callable[[EventRecord, AppClientRecord], tuple[dict[str, Any], int]],
     search_reader: Callable[[], SearchIntentReader | None],
+    structured_record_limit: int,
 ) -> None:
     def _build_gateway() -> ContinuumMCPGateway:
         embedder, reranker = state.get_retrieval_models()
@@ -85,6 +86,7 @@ def register_mcp_routes(
             embedder=embedder,
             reranker=reranker,
             intent_reader=search_reader(),
+            structured_record_limit=structured_record_limit,
         )
 
     def get_mcp_app(request: Request) -> AppClientRecord:

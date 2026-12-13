@@ -14,7 +14,8 @@ def _ordered_examples(*orders: str) -> tuple[str, ...]:
     # Counterfactual pairs keep location, tense and politeness from determining direction.
     frames = ("{}打卡", "{}我去打卡是在哪天", "我{}打卡是几点", "查一下{}打卡记录",
               "{}去打卡都干了啥呀", "打卡{}的具体时间", "请把{}的打卡给我看看",
-              "还记得{}打卡做了什么吗", "打卡记录里{}的那条")
+              "还记得{}打卡做了什么吗", "打卡记录里{}的那条",
+              "之前{}去打卡是哪天来着", "我到底{}打卡是什么时候", "你记得我{}打卡的日子吗")
     return tuple(frame.format(order) for order in orders for frame in frames)
 
 
@@ -61,6 +62,7 @@ _TRAINING: dict[Operation, tuple[str, ...]] = {
         "最近没有打卡", "上次打卡是在周四吗", "办打卡的卡",
         "上次打卡有没有做到", "最近的打卡规定", "如何打卡",
         "打卡的证据", "上一次打卡有没练习过跳绳",
+        "上回打卡在这个地方吗", "之前打卡过这个吗", "上次打卡是到几点", "上次打卡的那个人",
     ),
 }
 

@@ -11,8 +11,9 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from continuum.domain.models import RecordRole
+from continuum.domain.models import EventRecord, PrivacyLevel, RecordRole
 from continuum.domain.table_schema import EvidenceState
+from continuum.index.sqlite_index import SQLiteReadIndex
 from continuum.retrieval.calendar import calendar_mentions, resolve_calendar
 from continuum.retrieval.intent_reader import _object
 from continuum.retrieval.structured_evidence import (
@@ -77,9 +78,8 @@ class StructuredQuery:
     summary_contains: str | None = None
     take: int = 1
     offset: int = 0
-
-    def page_size(self, limit: int) -> int:
-        return limit if self.order == "all" else min(limit, self.take)
+    summary_aspect: str | None = None
+    clarification: str = ""
 
     def selection(
         self, question: str, zone: ZoneInfo, bounds: tuple[datetime | None, datetime | None],
@@ -107,6 +107,10 @@ class StructuredQuery:
             explanation["date_expression"] = "日期条件没有交集"
         if self.summary_contains:
             explanation["summary_contains"] = self.summary_contains
+        if self.summary_aspect:
+            explanation["summary_aspect"] = self.summary_aspect
+        if self.measure is not None:
+            explanation["measure"] = self.measure_label
         if self.order != "all":
             explanation.update(take=self.take, offset=self.offset)
         return scope, explanation
@@ -281,6 +285,43 @@ def plan_structured_query(
     return StructuredQuery("sum", *scope, windows, "all", tuple(filters), measure, member, quote)
 
 
+def query_structured_records(
+    index: SQLiteReadIndex, plan: StructuredQuery, selection: dict[str, Any], privacy: PrivacyLevel,
+    limit: int, serialize: Callable[[EventRecord], tuple[dict[str, Any], int]], *,
+    scan_limit: int, project_record: Callable | None = None, count_redactions: bool = False,
+) -> tuple[dict[str, Any], list[dict[str, Any]], int]:
+    """Use the same selection, evidence budget and arithmetic for HTTP and MCP."""
+    paged = plan.order == "all" and not plan.filters and plan.measure is None
+    scan = bool(plan.filters) or (plan.order == "all" and plan.measure is not None)
+    read_limit = limit if paged else min(limit, plan.take)
+    if scan:
+        read_limit = scan_limit
+    elif plan.measure is not None:
+        # Ordered totals need all requested operands, even when returning a one-row preview.
+        if plan.take > scan_limit:
+            return {"operation": "unresolved", "reason": "range_too_large"}, [], 0
+        read_limit = plan.take
+    count_blocked = count_redactions and privacy > PrivacyLevel.L0_LOCAL_ONLY and not plan.summary_contains
+    events, available, _ = index.query_records(
+        **selection, max_privacy_level=privacy, limit=read_limit, count_total=scan or paged or count_blocked,
+    )
+    if scan and available > read_limit:
+        return {"operation": "unresolved", "reason": "range_too_large"}, [], 0
+    if plan.measure and plan.order != "all" and plan.take > 1 and len(events) < plan.take:
+        return {"operation": "unresolved", "reason": "insufficient_records", "matched_records": len(events)}, [], 0
+    answer, results, redacted = execute_structured_query(
+        plan, (serialize(event) for event in events), limit, project_record=project_record,
+    )
+    if paged:
+        answer["matched_records"] = available
+    if plan.mode == "count":
+        answer.update(value=available, unit="条")
+    if count_blocked:
+        _, total, _ = index.query_records(**selection, limit=0)
+        redacted += total - available
+    return answer, results, redacted
+
+
 def execute_structured_query(
     plan: StructuredQuery, records: Iterable[tuple[dict[str, Any], int]], limit: int,
     *, project_record: Callable[[Mapping[str, Any]], dict[str, Any]] | None = None,
@@ -318,7 +359,7 @@ def execute_structured_query(
             contributors.append({"event_id": obj["event_id"], "entity_id": obj["entity_id"], **obj["measure"]})
         count += 1
         if len(results) < limit:
-            if plan.measure is None and project_record is not None:
+            if project_record is not None and (plan.measure is None or plan.view):
                 obj.update(project_record(obj))
             results.append(obj)
             redacted_total += redacted

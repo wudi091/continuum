@@ -15,7 +15,7 @@ from continuum.retrieval.event_interval import DAY_MEASURE, DayDifference, inter
 from continuum.retrieval.opengym_evidence import opengym_view
 from continuum.retrieval.structured_evidence import _integer
 from continuum.retrieval.structured_query import StructuredQuery
-from continuum.retrieval.table_fields import TableView
+from continuum.retrieval.table_fields import TableView, table_fields
 
 
 _ADAPTERS = {"workout": opengym_view}
@@ -28,6 +28,10 @@ _ORDER = re.compile(
     rf"|(?P<count>(?<!哪)(?:多少|几){_UNIT}|次数|总数)"
 )
 _UNSUPPORTED = re.compile("没|不是|除了|排除|不要|比较|相比|对比|分别按|还是|或者|是否|之前的|之后的|取消|计划")
+_REFERENCE = re.compile(r"[这那]一?[个种项些本份件家款](?!月|周|星期|礼拜)|^(?:我)?(?:之前|此前)?那一?[次回]")
+_UNBOUND_DETAIL = re.compile(r"哪里|哪儿|何处|哪个地方|地点|位置|和谁|跟谁|时间段")
+_TOTAL = re.compile(r"一共|总共|合计|总计|累计|加起来|共")
+_QUANTITY = re.compile(r"多少|几(?!月|号|点|日|时)")
 _REQUEST_VERB = re.compile(
     r"(?:能不能|能否|能|可以|可否)?(?:帮忙|帮我|给我|替我)?"
     r"(?:[找翻调查列]出来?|[找翻调查看算]一下|看一眼|看看|查查|算算)(?:吗|么|吧)?"
@@ -63,11 +67,11 @@ def _words(names: tuple[str, ...]) -> re.Pattern:
 
 
 def _join_verbs(text: str, names: tuple[str, ...]) -> str:
-    """Bind separable verbs with a quantity between the verb and its object."""
+    """Bind separable verbs with particles or a quantity between the verb and its object."""
     for name in names:
         if len(name) == 2 and name[0] in text and name[1] in text:
-            between = rf"[过了]?((?:几|多少|{_NUMBER}){_UNIT})"
-            text = re.sub(re.escape(name[0]) + between + re.escape(name[1]), lambda m: name + m[1], text)
+            between = rf"(?:[过了]?((?:几|多少|{_NUMBER}){_UNIT})|[过了]的?|的)"
+            text = re.sub(re.escape(name[0]) + between + re.escape(name[1]), lambda m: name + (m[1] or ""), text)
     return text
 
 
@@ -84,9 +88,67 @@ def _operation(match: re.Match) -> tuple[str, int, int]:
     return ("count" if match["count"] else "list", 1, 0)
 
 
+def _unit_question(unit: str) -> re.Pattern:
+    return re.compile(r"(?:多少|几)" + ("个?" if unit == "小时" else "") + re.escape(unit))
+
+
+def _measure_query(text: str, table: RegisteredTable, base: StructuredQuery, aliases: re.Pattern) -> StructuredQuery | None:
+    """Bind one declared metric before interpreting quantities as row counts."""
+    total = _TOTAL.search(text)
+    if not total and not _QUANTITY.search(text):
+        return None
+    fields = [(spec, (spec.description,)) for spec in base.view.measures]
+    properties = table.definition.data_schema["properties"]
+    for key, spec in table_fields([table]).items():
+        name = key.split("/", 2)[2]
+        # The event name has already been bound, including occurrences inside a field label.
+        raw = (spec.description, name, properties[name].get("title", ""))
+        fields.append((spec, tuple(aliases.sub("", _compact(item)) for item in raw)))
+    matches = []
+    for spec, names in fields:
+        if not spec.sum_unit:
+            continue
+        label = _words(names).search(text)
+        unit = _compact(spec.sum_unit)
+        quantity = _unit_question(unit)
+        # A bare record counter (e.g. 几次) needs an explicit metric name to override its meaning.
+        if label or (not re.fullmatch(_UNIT, unit) and quantity.search(text)):
+            matches.append((spec, label, quantity))
+    if not matches:
+        return None
+    matches = [match for match in matches if match[1]] or matches
+    if len(matches) != 1:
+        choices = "、".join(spec.description for spec, _, _ in matches[:4])
+        return replace(base, clarification=f"请指定一个统计指标，可选{choices}。")
+    spec, label, quantity = matches[0]
+    # A session title can select records but cannot attribute individual sets to a muscle.
+    if base.summary_contains and spec in base.view.measures:
+        return replace(base, clarification=f"摘要中的“{base.summary_contains}”只能筛选记录，无法确定其中哪些项目应计入{spec.description}。")
+    text = quantity.sub("", text, count=1)
+    if label:
+        text = text.replace(label[0], "", 1)
+    orders = list(_ORDER.finditer(text))
+    if len(orders) > 1:
+        return base
+    order, take, offset = _operation(orders[0]) if orders else ("all", 1, 0)
+    single = order in ("latest", "earliest") and take == 1
+    if not single and spec.single_record:
+        return replace(base, clarification=f"{spec.description}需要指定一条记录，例如最近一次或第一次。")
+    if order in ("list", "count") or take > 50:
+        return base
+    if not single and not total and not (order == "all" and base.windows):
+        return base
+    residual = _REQUEST_VERB.sub("", _TOTAL.sub("", _ORDER.sub("", text)))
+    residual = re.sub(r"去?打卡(?:的?时候|时)?|记录|实际|完成|多少|来着|[做了我的是有在过呢啊呀]", "", residual)
+    if residual:
+        return replace(base, clarification=f"无法按全部条件计算{spec.description}，请核对筛选条件或统计范围。")
+    return replace(base, mode="sum", measure=spec, measure_label=spec.description,
+                   order=order, take=take, offset=offset)
+
+
 def _compile(
     text: str, windows: tuple[tuple[datetime | None, datetime | None], ...],
-    table: RegisteredTable, view: TableView, classify: Callable[[str], str | None] | None,
+    table: RegisteredTable, view: TableView, aliases: re.Pattern, classify: Callable[[str], str | None] | None,
 ) -> StructuredQuery | None:
     domain, kind = table.domain, table.kind
     terms = set()
@@ -96,21 +158,43 @@ def _compile(
         literals = {_compact(topic): topic for topic in topics}
         terms = {literals[word] for word in pattern.findall(text)}
         text = pattern.sub("", text)
-    text = re.sub("(?:打卡)+", "打卡", text)
+    # Only aliases of this same authorized view can collapse into a repeated event reference.
+    text = re.sub(r"(?:为了?)?打卡(?:去?打卡)+", "打卡", text)
+    text = re.sub(rf"哪一?{_UNIT}", "哪个", text)
+    first_order = _ORDER.search(text)
+    if first_order and re.fullmatch(r"我?(?:之前|此前|到底|究竟)", text[:first_order.start()]):
+        text = text[first_order.start():]
+    aspect = None
+    if view.summary_aspects:
+        aspect_query = re.compile(r"(?:哪[一几]?[个块些组类]?|什么|啥)(" + _words(view.summary_aspects).pattern + ")")
+        if match := aspect_query.search(text):
+            aspect = match[1]
+            text = aspect_query.sub("什么", text, count=1)
     orders = list(_ORDER.finditer(text))
     if not windows and text == "打卡":
         return None
+    base = StructuredQuery("clarify", domain, kind, windows, "all", (), view=view, source="schema",
+                           summary_contains=next(iter(terms), None), summary_aspect=aspect)
+    if reference := _REFERENCE.search(text):
+        return replace(base, clarification=f"无法确定“{reference[0]}”指什么，请写出具体名称或日期。")
+    if len(windows) > 1 or len(terms) > 1 or _UNSUPPORTED.search(text) or DAY_MEASURE.search(text):
+        return base
+    if view.measures or table.definition.search_fields:
+        measure = _measure_query(text, table, base, aliases)
+        if measure:
+            return measure
+    if detail := _UNBOUND_DETAIL.search(text):
+        return replace(base, clarification=f"未找到可核实“{detail[0]}”的字段，可先查看原始记录。")
     # A count of records cannot answer a question about days or items within each record.
     item_count = any(order["count"] and order[0].endswith(("个", "项")) and
                      not text.startswith(("打卡", "记录", "日志", "档案"), order.end()) for order in orders)
-    if (len(windows) > 1 or len(terms) > 1 or len(orders) > 1 or _UNSUPPORTED.search(text)
-            or DAY_MEASURE.search(text) or item_count):
-        return StructuredQuery("clarify", domain, kind, windows, "all", (), view=view, source="schema")
+    if len(orders) > 1 or item_count:
+        return base
 
     explicit, take, offset = _operation(orders[0]) if orders else (None, 1, 0)
     residual = _ORDER.sub("", text).replace("去打卡", "").replace("打卡", "")
     if explicit == "count":
-        residual = re.sub(r"总共|一共|总计|合计|共|有|是多少", "", residual)
+        residual = re.sub(r"有|是多少", "", _TOTAL.sub("", residual))
     residual = _REQUEST.sub("", _REQUEST_VERB.sub("", residual))
     operation = explicit or ("list" if windows or "记录" in text else None)
     source = "schema"
@@ -120,17 +204,18 @@ def _compile(
         # Canonicalize ordinals and limits, which are already bound by the compiler.
         canonical = {"latest": "上次", "earliest": "第一次", "list": "全部", "count": "多少次"}
         predicted = classify(_ORDER.sub(canonical[explicit], text) if explicit else text)
-        if predicted in (None, "other") and table.definition.search_fields:
-            # A registered field planner can express conditions beyond the event operators.
+        if predicted in (None, "other") and table.definition.search_fields and not (explicit or windows):
+            # Keep ordinary field questions available to the field planner. A failed event
+            # binding must never lose its order or window in a broader document search.
             return None
         if predicted is not None:
             source = "offline"
         operation = predicted if predicted and (not explicit or explicit == predicted) else "other"
     if operation == "other" or take > 50:
-        return StructuredQuery("clarify", domain, kind, windows, "all", (), view=view, source=source)
-    return StructuredQuery("count" if operation == "count" else "list", domain, kind, windows,
-                           operation if operation in ("latest", "earliest") else "all", (), view=view,
-                           source=source, take=take, offset=offset, summary_contains=next(iter(terms), None))
+        return replace(base, source=source)
+    return replace(base, mode="count" if operation == "count" else "list",
+                   order=operation if operation in ("latest", "earliest") else "all",
+                   source=source, take=take, offset=offset)
 
 
 def table_query_candidates(
@@ -191,7 +276,17 @@ def _candidates(
             bindings.clear()
         bindings.append((table, view, pattern, names))
     if not bindings:
-        return []
+        # A unit can suggest possible tables, but is insufficient authority to select any rows.
+        if not _QUANTITY.search(text):
+            return []
+        choices = []
+        for table in tables:
+            specs = (*table_view(table).measures, *table.definition.search_fields.values())
+            units = {_compact(spec.sum_unit) for spec in specs if spec.sum_unit}
+            if any(_unit_question(unit).search(text) for unit in units if not re.fullmatch(_UNIT, unit)):
+                choices.append(StructuredQuery("clarify", table.domain, table.kind, (), "all", (), source="schema",
+                                               clarification="只识别到计量单位，请写明要查询的记录类型和指标。"))
+        return choices
     mentions = calendar_mentions(text, resolve)
     windows = tuple((date.start, date.end) for date in mentions)
     for date in reversed(mentions):
@@ -209,11 +304,14 @@ def _candidates(
     plans = []
     for table, view, pattern, names in bindings:
         masked = pattern.sub("打卡", _join_verbs(text, names))
-        plan = _compile(masked, windows, table, view, classify if get_models and longest else None)
+        plan = _compile(masked, windows, table, view, pattern, classify if get_models and longest else None)
         if plan:
             plans.append(plan)
     return plans
 
 
 def table_choices(candidates: list[StructuredQuery]) -> list[dict[str, str]]:
-    return [{"domain": plan.domain, "kind": plan.kind} for plan in candidates]
+    choices = [{"domain": plan.domain, "kind": plan.kind} for plan in candidates]
+    if len(choices) == 1 and candidates[0].clarification:
+        choices[0]["clarification"] = candidates[0].clarification
+    return choices

@@ -317,6 +317,17 @@ def test_ordered_lookup_uses_registered_views_while_model_busy(tmp_path, fixed_e
             assert ask("我多久没练腿了")["structured"]["value"] == 9
             assert ask("今天距离上次练腿多少天")["structured"]["value"] == 9
             assert ask("这个月训练一共有多少个动作")["structured"]["reason"] == "uncertain_conditions"
+            assert ask("我第一次为健身去健身房是哪天")["results"][0]["entity_id"] == "older"
+            muscle = ask("想知道我最近一次锻炼的是哪块肌肉")
+            assert muscle["search_plan"]["summary_aspect"] == "肌肉" and muscle["results"][0]["entity_id"] == "latest"
+            assert ask("上回练了几个动作")["structured"]["value"] == 2
+            sets = ask("上次训练实际完成了几组")["structured"]
+            assert sets["value"] == 4 and sets["unit"] == "组"
+            assert "/data/value/entries" in sets["contributors"][0]["pointers"]
+            assert ask("最近两次训练一共做了几组")["structured"]["reason"] == "missing_evidence"
+            for incomplete in ("我上次练这个动作是什么时候", "上次练腿做了几组", "上次卧推练了几组"):
+                assert ask(incomplete)["structured"]["reason"] == "uncertain_conditions"
+            assert "计量单位" in ask("一周前做了几组卧推")["search_plan"]["table_choices"][0]["clarification"]
             assert ask("上次和上上次训练相隔几天", timezone="UTC")["structured"]["value"] == 2
             assert ask("第一次和最后一次训练相差几天")["structured"]["value"] == 4
             interval = "最近两次训练隔了多少天"
@@ -364,6 +375,8 @@ def test_ordered_lookup_uses_registered_views_while_model_busy(tmp_path, fixed_e
             assert mcp["results"][0]["entity_id"] == "latest" and mcp["redacted_count"] == 1
             assert gateway.search(caller="cloud_agent", query="训练次数", limit=1)["structured"]["value"] == 3
             assert gateway.search(caller="cloud_agent", query="最近两次训练")["count"] == 2
+            measured = gateway.search(caller="cloud_agent", query="上次健身做了多少组")["structured"]
+            assert measured["value"] == 4 and "/payload/value/entries" in measured["contributors"][0]["pointers"]
             gap = gateway.search(caller="cloud_agent", query=interval, timezone_name="Asia/Shanghai", limit=1)
             assert gap["count"] == 1 and gap["redacted_count"] == 1
             assert gap["structured"]["contributors"] == evidence and gap["structured"]["value"] == 3
@@ -448,10 +461,12 @@ def test_offline_event_intents_transfer_across_installed_apps_without_document_r
             assert body["search_plan"]["intent_source"] == "offline"
             assert [row["entity_id"] for row in body["results"]] == [expected]
         assert ask("我一共游过几次泳")["structured"]["value"] == 2
+        assert ask("我到底多久没游泳了")["structured"]["value"] == 4
+        assert ask("之前最后一回去阅读是多久前的事")["structured"]["value"] == 4
         span = ask("第一次和最后一次游泳间隔多少天")["structured"]
         assert span["value"] == 4 and [row["entity_id"] for row in span["contributors"]] == ["pool-4", "pool-8"]
         for query in ("最近一次阅读花了多少钱", "上次游泳是在北京吗", "第一次和最后一次游泳哪个更久",
-                      "本月一共阅读了多少天", "我这个月游泳一共有多少个动作"):
+                      "本月一共阅读了多少天", "我这个月游泳一共有多少个动作", "最后一次是在哪里游的泳"):
             answer = ask(query)
             assert answer["structured"]["reason"] == "uncertain_conditions" and not answer["results"]
 

@@ -52,6 +52,7 @@ class EvidenceField:
     sum_unit: str | None = None
     sum_presence: Callable[[Mapping[str, Any], str], FieldObservation | None] | None = None
     project: Callable[[Mapping[str, Any], EvidenceField], dict[str, Any]] | None = None
+    single_record: bool = False
 
 
 class FieldCondition(BaseModel):
@@ -166,6 +167,18 @@ def read_field_observation(
     spec: EvidenceField, record: Mapping[str, Any], member: str, *,
     observe: Callable[[Mapping[str, Any], str], FieldObservation | None] | None = None,
 ) -> FieldObservation | None:
+    if "payload" in record and "data" not in record:
+        # MCP exposes the same sanitized record under different top-level names.
+        keys = {"data": "payload", "kind": "event_type", "occurred_at": "event_time_start", "summary": "text_summary"}
+        canonical = {key: record[source] for key, source in keys.items() if source in record}
+        result = read_field_observation(spec, canonical, member, observe=observe)
+        if result is None:
+            return None
+        pointers = []
+        for pointer in result.pointers:
+            root, separator, path = pointer[1:].partition("/")
+            pointers.append("/" + keys[root] + separator + path)
+        return FieldObservation(result.value, tuple(pointers))
     observation = (observe or spec.observe)(record, member)
     if observation is None or not observation.pointers:
         return None
