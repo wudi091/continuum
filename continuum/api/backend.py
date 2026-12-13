@@ -342,8 +342,10 @@ class UnifiedBackendState:
         self._injected_retrieval = embedder is not None or reranker is not None
         self._retrieval_initialized = self._injected_retrieval
         def configured_search_reader() -> SearchIntentReader | None:
-            if os.environ.get("CONTINUUM_SEARCH_ENDPOINT", "").strip() or (
-                enable_semantic_search and not self._injected_retrieval
+            if (
+                os.environ.get("CONTINUUM_SEARCH_ENDPOINT", "").strip()
+                or os.environ.get("CONTINUUM_SEARCH_MODEL", "").strip()
+                or (enable_semantic_search and not self._injected_retrieval)
             ):
                 return SearchIntentReader.discover(self.models_dir)
             return None
