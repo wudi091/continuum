@@ -1347,9 +1347,7 @@ def create_backend_app(
                 if should_issue:
                     issued_token, token_expires_at = issue_initial_app_token(app_id, req.service_token_ttl_days, request)
 
-        eff_can_write = req.can_write
         if req.client_kind == "mcp" and req.max_privacy_level >= int(PrivacyLevel.L2_AGGREGATE):
-            eff_can_write = False
             cleaned_writable = []
 
         try:
@@ -1362,7 +1360,7 @@ def create_backend_app(
                 writable_domains=cleaned_writable,
                 allowed_mcp_tools=cleaned_tools,
                 max_privacy_level=PrivacyLevel(req.max_privacy_level),
-                can_write=eff_can_write,
+                can_write=req.can_write,
                 is_admin=req.is_admin,
                 provision=provision,
             )
@@ -1546,9 +1544,7 @@ def create_backend_app(
             if req.max_privacy_level is not None
             else int(existing_client.max_privacy_level)
         )
-        eff_can_write = req.can_write
         if existing_client.client_kind == "mcp" and eff_priv_val >= int(PrivacyLevel.L2_AGGREGATE):
-            eff_can_write = False
             update_writable = True
             cleaned_writable = []
 
@@ -1562,7 +1558,7 @@ def create_backend_app(
             update_allowed_mcp_tools=update_tools,
             allowed_mcp_tools=cleaned_tools,
             max_privacy_level=PrivacyLevel(req.max_privacy_level) if req.max_privacy_level is not None else None,
-            can_write=eff_can_write,
+            can_write=req.can_write,
         )
         if updated is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Active client not found: {clean_id}")
