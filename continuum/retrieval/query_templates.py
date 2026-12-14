@@ -30,8 +30,8 @@ _DAYS_BETWEEN_RE = re.compile(r"最近[两2][次回条笔场趟].*(?:相隔|间�
 _DAYS_SINCE_RE = re.compile(r"(?:距今|距离?上次|离上次|多久没).*(?:[几多少]+天|多久)|多久没")
 _COUNT_RE = re.compile(r"(?:一共|总共|合计)?.*(?:几|多少)[次回条笔场趟]|次数|总数")
 _EARLIEST_RE = re.compile(r"第一次|最早一?[次回条笔场趟]|首次")
-_LATEST_N_RE = re.compile(r"(?:最近|最后|最新)(?P<n>[一二两三四五六七八九十\d]+)[次回条笔场趟]")
-_LATEST_ONE_RE = re.compile(r"最近一?[次回条笔场趟]|上次|上回|最新一?[次回条笔场趟]|最后一次")
+_LATEST_N_RE = re.compile(r"(?:最近|最后|最新)的?(?P<n>[一二两三四五六七八九十\d]+)[次回条笔场趟]")
+_LATEST_ONE_RE = re.compile(r"(?:最近|最新|最后)的?一?[次回条笔场趟]|上次|上回")
 _PREV_TWO_RE = re.compile(r"上上次|倒数第[二2][次回条笔场趟]")
 _CN_NUM = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
 
@@ -150,9 +150,13 @@ def resolve_explicit_template(
 
     # 2. Built-in generic templates
     tid = str(params.get("table", "")).strip()
+    known_domains = {t.domain for t in catalog.tables.values()}
     if not tid and len(catalog.tables) == 1:
         tid = next(iter(catalog.tables))
-    if tid not in catalog.tables:
+    scope_allowed = tid in catalog.tables or (
+        template_id in ("latest", "earliest", "count") and (tid == "" or tid in known_domains)
+    )
+    if not scope_allowed:
         return None
     take = max(1, min(int(params.get("take", 1)), 50))
     offset = max(0, min(int(params.get("offset", 0)), 50))
@@ -190,18 +194,74 @@ def resolve_explicit_template(
     return None
 
 
-def _match_single_table(norm_text: str, catalog: TableCatalog) -> tuple[str, RegisteredTable] | None:
+def _table_hits(norm_text: str, catalog: TableCatalog) -> list[tuple[int, str, RegisteredTable]]:
     hits: list[tuple[int, str, RegisteredTable]] = []
     for tid, tbl in catalog.tables.items():
         names = [table_label(tbl), *tbl.definition.search_aliases, tbl.kind]
         best = max((len(_norm(n)) for n in names if _norm(n) and _norm(n) in norm_text), default=0)
         if best > 0:
             hits.append((best, tid, tbl))
+    return hits
+
+
+def _match_single_table(norm_text: str, catalog: TableCatalog) -> tuple[str, RegisteredTable] | None:
+    hits = _table_hits(norm_text, catalog)
     # Never hijack cross-table questions (e.g. "从上次A到上次B隔几天")
     if len(hits) != 1:
         return None
     _, tid, tbl = hits[0]
     return tid, tbl
+
+
+_SCOPE_ONLY_FILLER_RE = re.compile(
+    r"倒数第[一二两三四五六七八九十\d]+|最近[一二两三四五六七八九十\d]*|最新[一二两三四五六七八九十\d]*|"
+    r"最后[一二两三四五六七八九十\d]*|最早[一二两三四五六七八九十\d]*|第一次|首次|上次|上回|上上次|"
+    r"一共|总共|合计|总计|总数|次数|多少|几个|几次|几条|几笔|几回|几场|几趟|"
+    r"[一二两三四五六七八九十\d]+[条笔次回场趟个]|条|笔|次|回|场|趟|个|"
+    r"全部|所有|全局|档案|记录|数据|什么时候|哪天|什么|内容|查询|查看|查一下|看一下|找一下|帮我|请问|查|看|找|"
+    r"的|了|有|在|是|呢|啊|吗|吧|么|我"
+)
+_GENERIC_RECORD_NOUN_RE = re.compile(r"记录|档案|数据|[一二两三四五六七八九十\d]+条")
+
+
+def _match_scope_only_template(
+    norm_stripped: str,
+    catalog: TableCatalog,
+    date_ids: list[int],
+) -> tuple[UnifiedPlanDraft, str] | None:
+    """Match pure generic timeline/count queries scoped to a whole domain or the whole authorized archive."""
+    if _SUM_HINT_RE.search(norm_stripped) or _DAYS_BETWEEN_RE.search(norm_stripped) or _DAYS_SINCE_RE.search(norm_stripped):
+        return None
+    # Never hijack questions that matched multiple tables (cross-table intent)
+    if _table_hits(norm_stripped, catalog):
+        return None
+
+    domains = sorted({t.domain for t in catalog.tables.values()})
+    domain_hits = [d for d in domains if _norm(d) and _norm(d) in norm_stripped]
+    if len(domain_hits) > 1:
+        return None
+
+    scope = domain_hits[0] if len(domain_hits) == 1 else ""
+    rem = norm_stripped.replace(_norm(scope), "") if scope else norm_stripped
+    if not scope and not _GENERIC_RECORD_NOUN_RE.search(norm_stripped):
+        return None
+    rem = _SCOPE_ONLY_FILLER_RE.sub("", rem)
+    if rem:
+        return None
+
+    if _COUNT_RE.search(norm_stripped):
+        return UnifiedPlanDraft(mode="count", table=scope, dates=date_ids), "builtin:count"
+    if _PREV_TWO_RE.search(norm_stripped):
+        return UnifiedPlanDraft(mode="list", table=scope, dates=date_ids, order="latest", take=1, offset=1), "builtin:latest"
+    if m := _LATEST_N_RE.search(norm_stripped):
+        n = _parse_small_int(m.group("n"))
+        if n:
+            return UnifiedPlanDraft(mode="list", table=scope, dates=date_ids, order="latest", take=n, offset=0), "builtin:latest"
+    if _EARLIEST_RE.search(norm_stripped):
+        return UnifiedPlanDraft(mode="list", table=scope, dates=date_ids, order="earliest", take=1, offset=0), "builtin:earliest"
+    if _LATEST_ONE_RE.search(norm_stripped):
+        return UnifiedPlanDraft(mode="list", table=scope, dates=date_ids, order="latest", take=1, offset=0), "builtin:latest"
+    return None
 
 
 _FILLER_RE = re.compile(
@@ -274,6 +334,10 @@ def match_preset_template(
 
     matched = _match_single_table(norm_stripped, catalog)
     if matched is None:
+        scoped = _match_scope_only_template(norm_stripped, catalog, date_ids)
+        if scoped is not None:
+            draft, tpl_id = scoped
+            return draft, date_map, tpl_id
         return None
     tid, tbl = matched
 

@@ -61,6 +61,7 @@ class TableDefinition(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     data_schema: dict[str, Any]
+    description: str | None = Field(default=None, min_length=1, max_length=240)
     references: dict[str, str] = Field(default_factory=dict)
     search_role: RecordRole | None = None
     search_aliases: list[SearchTerm] = Field(
@@ -81,6 +82,11 @@ class TableDefinition(BaseModel):
 
     @model_validator(mode="after")
     def normalize(self) -> TableDefinition:
+        if self.description is not None:
+            cleaned_desc = self.description.strip()
+            if not cleaned_desc:
+                raise ValueError("Table description must not be blank")
+            self.description = cleaned_desc
         schema = {"additionalProperties": False, "required": [], **self.data_schema}
         properties = schema.get("properties")
         if (

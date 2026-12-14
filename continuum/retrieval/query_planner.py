@@ -7,7 +7,7 @@ import re
 from calendar import monthrange
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta
 from decimal import Decimal
 from functools import partial
@@ -158,9 +158,11 @@ class TableCatalog:
     """Authorized installed table catalog exposed to the unified planner."""
 
     tables: dict[str, RegisteredTable]
+    stats: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
 
     def summary(self) -> dict[str, dict[str, Any]]:
         out: dict[str, dict[str, Any]] = {}
+        has_stats = bool(self.stats)
         for tid, table in sorted(self.tables.items()):
             defn = table.definition
             props = defn.data_schema.get("properties", {})
@@ -181,14 +183,27 @@ class TableCatalog:
                         entry["unit"] = sf.sum_unit
                     if sf.single_record:
                         entry["single_record"] = True
+                elif isinstance(prop.get("description"), str) and prop["description"].strip():
+                    entry["desc"] = prop["description"].strip()[:160]
                 if fname in fk_targets:
                     entry["ref"] = fk_targets[fname][0] if len(fk_targets[fname]) == 1 else fk_targets[fname]
                 fields[fname] = entry
             item: dict[str, Any] = {"title": table_label(table), "fields": fields}
+            table_desc = (defn.description or str(defn.data_schema.get("description") or "")).strip()
+            if table_desc:
+                item["desc"] = table_desc[:240]
             if defn.search_aliases:
                 item["aliases"] = list(defn.search_aliases)
+            st = self.stats.get(tid) if has_stats else None
             if defn.search_role is not None:
                 item["role"] = defn.search_role.value
+            elif st and st.get("role"):
+                item["role"] = str(st["role"])
+            if has_stats:
+                rec_count = int(st.get("count", 0)) if st else 0
+                item["records"] = rec_count
+                if rec_count > 0 and not table_desc and not defn.search_aliases and st and st.get("samples"):
+                    item["samples"] = [str(s) for s in st["samples"][:2]]
             if defn.search_summary_terms:
                 item["topics"] = list(defn.search_summary_terms)
             if defn.search_summary_aspects:
@@ -199,8 +214,11 @@ class TableCatalog:
         return out
 
 
-def build_table_catalog(tables: Iterable[RegisteredTable]) -> TableCatalog:
-    return TableCatalog({f"{t.domain}/{t.kind}": t for t in tables})
+def build_table_catalog(
+    tables: Iterable[RegisteredTable],
+    stats: Mapping[str, Mapping[str, Any]] | None = None,
+) -> TableCatalog:
+    return TableCatalog({f"{t.domain}/{t.kind}": t for t in tables}, stats=dict(stats) if stats else {})
 
 
 def table_label(table: RegisteredTable) -> str:
@@ -974,18 +992,35 @@ def execute_unified_plan(
         }
         return "structured", search_plan, structured, results, blocked + redacted_fields, roles
 
-    # ---- Single-table modes: list / count / sum ----
+    # ---- Single-table, whole-domain, or whole-archive modes: list / count / sum ----
     tbl = catalog.tables.get(draft.table)
-    if tbl is None:
-        return "structured", base_plan, {"operation": "unresolved", "reason": "unsupported"}, [], 0, roles
-    if not _validate_filters(draft.filters, tbl):
+    scope_domains: list[str] | None = None
+    scope_kind: str | None = None
+    scope_label = ""
+    if tbl is not None:
+        if not _validate_filters(draft.filters, tbl):
+            return "structured", base_plan, {"operation": "unresolved", "reason": "unsupported"}, [], 0, roles
+        scope_domains = [tbl.domain]
+        scope_kind = tbl.kind
+        scope_label = table_label(tbl)
+    elif draft.mode in ("list", "count") and not draft.filters:
+        known_domains = sorted({t.domain for t in catalog.tables.values()})
+        if not draft.table:
+            scope_domains = known_domains or None
+            scope_label = "档案记录"
+        elif draft.table in known_domains:
+            scope_domains = [draft.table]
+            scope_label = f"{draft.table}记录"
+        else:
+            return "structured", base_plan, {"operation": "unresolved", "reason": "unsupported"}, [], 0, roles
+    else:
         return "structured", base_plan, {"operation": "unresolved", "reason": "unsupported"}, [], 0, roles
 
     windows, ok = _merge_windows(draft.dates, date_map, bounds)
     if not ok:
         return "structured", base_plan, {"operation": "unresolved", "reason": "uncertain_conditions"}, [], 0, roles
 
-    eff_roles = [r for r in roles if r == tbl.definition.search_role] if tbl.definition.search_role else roles
+    eff_roles = [r for r in roles if r == tbl.definition.search_role] if (tbl and tbl.definition.search_role) else roles
     eff_evidence = None if evidence == "any" else (evidence or (draft.evidence or None))
     sort_dir = "occurred_at" if draft.order == "earliest" else "-occurred_at"
     eff_take = max(1, draft.take)
@@ -994,6 +1029,7 @@ def execute_unified_plan(
     measure_unit = ""
     measure_label = ""
     if draft.mode == "sum":
+        assert tbl is not None
         props = tbl.definition.data_schema.get("properties", {})
         prop = props.get(draft.measure)
         if not draft.measure or not isinstance(prop, dict) or prop.get("type") not in ("integer", "number"):
@@ -1009,7 +1045,9 @@ def execute_unified_plan(
 
     search_plan: dict[str, Any] = {
         **base_plan,
-        "domain": tbl.domain, "kind": tbl.kind, "table_label": table_label(tbl),
+        **({"domain": scope_domains[0]} if scope_domains and len(scope_domains) == 1 else {}),
+        **({"kind": scope_kind} if scope_kind else {}),
+        "table_label": scope_label,
         "order": draft.order,
         "date_windows": [{"start": lo.isoformat() if lo else None, "end": hi.isoformat() if hi else None}
                          for lo, hi in windows],
@@ -1043,7 +1081,7 @@ def execute_unified_plan(
 
     count_blocked = count_redactions and privacy > PrivacyLevel.L0_LOCAL_ONLY and not draft.summary_contains
     events, available, _ = index.query_records(
-        domains=[tbl.domain], event_type=tbl.kind, roles=eff_roles,
+        domains=scope_domains, event_type=scope_kind, roles=eff_roles,
         time_windows=tuple(windows),
         summary_contains=draft.summary_contains.strip() or None,
         evidence=eff_evidence, tags=tags, archive_version=version, max_privacy_level=privacy,
@@ -1060,7 +1098,7 @@ def execute_unified_plan(
     blocked = 0
     if count_blocked:
         _, total_all, _ = index.query_records(
-            domains=[tbl.domain], event_type=tbl.kind, roles=eff_roles,
+            domains=scope_domains, event_type=scope_kind, roles=eff_roles,
             time_windows=tuple(windows), evidence=eff_evidence, tags=tags,
             archive_version=version, limit=0,
         )

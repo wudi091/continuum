@@ -699,7 +699,12 @@ def create_backend_app(
     planner = StructuredPlanner(complete_search_json, structured_timeout)
 
     def build_prewarm_messages() -> list[dict[str, str]]:
-        return prewarm_messages(build_table_catalog(state.index.list_table_schemas(None)))
+        tables = state.index.list_table_schemas(None)
+        stats = state.index.table_catalog_stats(
+            roles=[RecordRole.FACT, RecordRole.ENTITY],
+            max_privacy_level=PrivacyLevel.L0_LOCAL_ONLY,
+        )
+        return prewarm_messages(build_table_catalog(tables, stats=stats))
 
     prewarm_fn = build_prewarm_messages if structured_prewarm else None
 
@@ -2434,7 +2439,13 @@ def create_backend_app(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-        catalog = build_table_catalog(state.index.list_table_schemas(eff_domains, kind=req.kind))
+        table_stats = state.index.table_catalog_stats(
+            domains=eff_domains,
+            roles=eff_roles,
+            archive_version=target_ver,
+            max_privacy_level=client.max_privacy_level,
+        )
+        catalog = build_table_catalog(state.index.list_table_schemas(eff_domains, kind=req.kind), stats=table_stats)
         question = f"{req.previous_query}；追问：{req.query}" if req.previous_query else req.query
         fallback: str | None = None
         planned_topic: str | None = None

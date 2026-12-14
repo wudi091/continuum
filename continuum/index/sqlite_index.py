@@ -1405,6 +1405,63 @@ class SQLiteReadIndex(ReadIndex):
             row["domain"], row["kind"], row["schema_version"], row["definition_json"]
         ).model_copy(deep=True) for row in rows]
 
+    def table_catalog_stats(
+        self,
+        *,
+        domains: list[str] | None = None,
+        roles: list[RecordRole] | None = None,
+        archive_version: int | None = None,
+        max_privacy_level: PrivacyLevel = PrivacyLevel.L0_LOCAL_ONLY,
+        sample_limit: int = 2,
+    ) -> dict[str, dict[str, Any]]:
+        """Summarize caller-visible record counts, dominant role, and short summary samples per table."""
+        ver = archive_version if archive_version is not None else self.get_active_version()
+        clauses, params = _visible_record_scope(ver, max_privacy_level, domains, roles)
+        if clauses == ["0"]:
+            return {}
+        where_sql = " AND ".join(clauses)
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT domain, event_type, record_role, COUNT(*) AS cnt "
+                f"FROM events_idx WHERE {where_sql} "
+                f"GROUP BY domain, event_type, record_role",
+                params,
+            ).fetchall()
+            grouped: dict[str, dict[str, Any]] = {}
+            role_counts: dict[str, dict[str, int]] = {}
+            for row in rows:
+                tid = f"{row['domain']}/{row['event_type']}"
+                cnt = int(row["cnt"])
+                grouped.setdefault(tid, {"count": 0, "role": None, "samples": []})["count"] += cnt
+                rc = role_counts.setdefault(tid, {})
+                rc[row["record_role"]] = rc.get(row["record_role"], 0) + cnt
+            for tid, rc in role_counts.items():
+                grouped[tid]["role"] = max(rc.items(), key=lambda item: (item[1], item[0]))[0]
+            if sample_limit > 0:
+                for tid, info in grouped.items():
+                    if info["count"] <= 0:
+                        continue
+                    dom, kind = tid.split("/", 1)
+                    sample_rows = self._conn.execute(
+                        f"SELECT text_summary FROM events_idx "
+                        f"WHERE {where_sql} AND domain = ? AND event_type = ? AND TRIM(text_summary) <> '' "
+                        f"ORDER BY event_time_start DESC LIMIT ?",
+                        [*params, dom, kind, max(sample_limit * 4, 8)],
+                    ).fetchall()
+                    samples: list[str] = []
+                    for srow in sample_rows:
+                        text = " ".join(str(srow["text_summary"]).split())
+                        if not text:
+                            continue
+                        if len(text) > 28:
+                            text = text[:28] + "…"
+                        if text not in samples:
+                            samples.append(text)
+                        if len(samples) >= sample_limit:
+                            break
+                    info["samples"] = samples
+        return grouped
+
     def list_domains(self, allowed_domains: list[str] | None = None) -> list[str]:
         """List all known data spaces across live records, registered schemas, and writable MCP clients."""
         if allowed_domains == []:

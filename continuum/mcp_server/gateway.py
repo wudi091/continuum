@@ -220,7 +220,13 @@ class ContinuumMCPGateway:
         intent_source: Literal["literal", "model", "template"] | None = None
 
         query_text = (query or "").strip()
-        catalog = build_table_catalog(self.index.list_table_schemas(eff_domains, kind=kind))
+        table_stats = self.index.table_catalog_stats(
+            domains=eff_domains,
+            roles=default_roles,
+            archive_version=target_ver,
+            max_privacy_level=priv_floor,
+        )
+        catalog = build_table_catalog(self.index.list_table_schemas(eff_domains, kind=kind), stats=table_stats)
         active_reader = self.intent_reader
         if should_synthesize_answer(active_reader) and (self.planner is not None or active_reader is not None):
             answer_fn = (

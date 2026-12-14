@@ -403,3 +403,112 @@ def test_stage1_preset_templates_and_stage3_uniform_model_answer(tmp_path):
         mcp = gw.search(caller="local_trusted", template="ledger/expense/big_food")
         assert mcp["search_plan"]["intent_source"] == "template"
         assert mcp["structured"]["value"] == 40 and mcp["answer_source"] == "model"
+
+
+def test_descriptions_data_clues_and_global_domain_stage1(tmp_path):
+    seen_tables = []
+
+    class Model:
+        def close(self):
+            pass
+
+        def complete_json(self, messages, schema, *, max_tokens):
+            payload = json.loads(messages[-1]["content"])
+            seen_tables.append(payload["tables"])
+            return _plan("count", table="workout/session", dates=[int(k) for k in payload["dates"]])
+
+    app = create_backend_app(
+        tmp_path, admin_token="admin", enable_semantic_search=False, enable_background_worker=False,
+        search_model=Model(),
+    )
+    admin = {"Authorization": "Bearer admin"}
+    with TestClient(app, headers=admin) as client:
+        # Bare English multi-table app (like real OpenGym) + described app
+        client.put("/v1/apps/workout/installation", json={
+            "name": "Workout",
+            "domain": "workout",
+            "tables": {
+                "exercise": {"data_schema": {"type": "object", "properties": {"key": {"type": "string"}}}},
+                "session": {"data_schema": {"type": "object", "properties": {"key": {"type": "string"}}}},
+                "weigh_in": {
+                    "description": "每日体重称重记录",
+                    "data_schema": {
+                        "type": "object",
+                        "properties": {"kg": {"type": "number", "description": "体重公斤数"}},
+                    },
+                },
+            },
+        }).raise_for_status()
+        client.put("/v1/apps/notes/installation", json={
+            "name": "Notes",
+            "domain": "notes",
+            "tables": {
+                "memo": {
+                    "data_schema": {
+                        "description": "个人日常随手笔记",
+                        "type": "object",
+                        "properties": {"body": {"type": "string"}},
+                    },
+                },
+            },
+        }).raise_for_status()
+
+        grant = client.post("/v1/apps", json={
+            "app_id": "reader", "name": "Reader", "allowed_domains": ["workout", "notes"], "max_privacy_level": 1,
+        }).json()
+        reader = {"Authorization": "Bearer " + grant["api_token"]}
+
+        for eid, dom, kind, at, summary, priv, data in (
+            ("s1", "workout", "session", "2026-12-04T09:00:00+08:00", "推日 · 胸肩三头", 1, {"key": "s1"}),
+            ("s2", "workout", "session", "2026-12-08T17:00:00+08:00", "拉日 · 背阔二头", 1, {"key": "s2"}),
+            ("s_l0", "workout", "session", "2026-12-09T17:00:00+08:00", "绝密训练日志", 0, {"key": "s3"}),
+            ("w1", "workout", "weigh_in", "2026-12-07T08:00:00+08:00", "体重 70kg", 1, {"kg": 70}),
+            ("m1", "notes", "memo", "2026-12-10T10:00:00+08:00", "买咖啡豆", 1, {"body": "耶加雪菲"}),
+        ):
+            client.post("/v1/records", json={
+                "entity_id": eid, "domain": dom, "kind": kind, "occurred_at": at,
+                "summary": summary, "privacy_level": priv, "data": data,
+            }).raise_for_status()
+
+        def ask(q, headers=reader):
+            r = client.post("/v1/search", headers=headers, json={"query": q, "timezone": "Asia/Shanghai"})
+            r.raise_for_status()
+            return r.json()
+
+        # 1. Whole-archive Stage 1 (0 model calls!) returns true latest across authorized domains
+        latest_all = ask("最新一条记录")
+        assert latest_all["search_plan"]["intent_source"] == "template"
+        assert latest_all["results"][0]["entity_id"] == "m1"
+        assert not seen_tables
+
+        # 2. Whole-domain Stage 1 (0 model calls!) returns true latest inside workout (skips empty exercise!)
+        latest_wk = ask("最新一条workout记录")
+        assert latest_wk["search_plan"]["intent_source"] == "template"
+        assert latest_wk["search_plan"]["domain"] == "workout"
+        assert latest_wk["results"][0]["entity_id"] == "s2"  # L1 reader must NOT see s_l0
+        assert ask("最新一条workout记录", headers=admin)["results"][0]["entity_id"] == "s_l0"
+        assert ask("2026年12月workout有多少条记录")["structured"]["value"] == 3
+        assert ask("最近两条workout记录")["count"] == 2
+        assert not seen_tables
+
+        # 3. Topic question ("这个月练了几次？") is NOT hijacked -> goes to Stage 2 with descriptions & data clues
+        counted = ask("2026年12月练了几次？")
+        assert counted["search_plan"]["intent_source"] == "model"
+        assert counted["structured"]["value"] == 2
+        assert len(seen_tables) == 1
+        cat = seen_tables[0]
+        # Bare empty table shows records=0 and no samples
+        assert cat["workout/exercise"]["records"] == 0
+        assert "samples" not in cat["workout/exercise"]
+        # Bare populated table shows records=2, inferred role=fact, and L1-only samples (NO L0 leak!)
+        assert cat["workout/session"]["records"] == 2
+        assert cat["workout/session"]["role"] == "fact"
+        assert "拉日 · 背阔二头" in cat["workout/session"]["samples"]
+        assert "绝密训练日志" not in cat["workout/session"]["samples"]
+        # Described tables carry table + field desc and do NOT inject samples
+        assert cat["workout/weigh_in"]["desc"] == "每日体重称重记录"
+        assert cat["workout/weigh_in"]["fields"]["kg"]["desc"] == "体重公斤数"
+        assert "samples" not in cat["workout/weigh_in"]
+        assert cat["notes/memo"]["desc"] == "个人日常随手笔记"
+        assert "samples" not in cat["notes/memo"]
+
