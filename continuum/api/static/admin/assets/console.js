@@ -1436,11 +1436,11 @@ function buildMcpStdioConfig(clientId, tokenValue = "<在此粘贴限时服务�
 }
 
 const MCP_TOOL_CATALOG = [
-  { name: "search", desc: "按模板、自然语言或条件检索已授权空间的数据", requiresWrite: false },
-  { name: "list_schemas", desc: "查看已授权 App 的表结构、字段说明与读写权限", requiresWrite: false },
-  { name: "add", desc: "向允许写入的 App 空间（或独立空间）新增记录", requiresWrite: true },
-  { name: "update", desc: "修改允许写入空间内的已有记录（保留修订历史）", requiresWrite: true },
-  { name: "delete", desc: "软删除允许写入空间内的记录（保留历史可追溯）", requiresWrite: true },
+  { name: "search", desc: "检索记录", requiresWrite: false },
+  { name: "list_schemas", desc: "查看表结构", requiresWrite: false },
+  { name: "add", desc: "新增记录", requiresWrite: true },
+  { name: "update", desc: "修改记录", requiresWrite: true },
+  { name: "delete", desc: "删除记录", requiresWrite: true },
 ];
 
 function mcpEligibleTools(_allowedDomains, canWrite) {
@@ -1507,14 +1507,12 @@ function buildToolExposureSelector(initialAllowedTools, { getDomains, getCanWrit
       item.classList.toggle("is-unavailable", unavailable);
       item.classList.toggle("is-selected", cb.checked);
       if (blockedWrite) {
-        descEl.textContent = "需开启「允许写入」后才可暴露";
-      } else if (spec.name === "add" && cid) {
-        descEl.textContent = "向指定可写 App 或独立空间「" + cid + "」新增记录";
+        descEl.textContent = "需开启写入";
       } else {
         descEl.textContent = spec.desc;
       }
     }
-    titleEl.textContent = "MCP 工具暴露控制（已暴露 " + exposedCount + " / " + eligibleCount + " 个可用工具）";
+    titleEl.textContent = "工具权限（" + exposedCount + "/" + eligibleCount + "）";
   }
 
   if (!disabled) {
@@ -1567,7 +1565,7 @@ function buildDomainScopeSelector(initialDomains, onChange) {
   allCb.type = "checkbox";
   allCb.id = "mcp-all-domains-" + Math.random().toString(36).slice(2, 7);
   allCb.checked = initialDomains === null;
-  const allLbl = el("label", "允许访问全部数据空间（含未来新建空间）");
+  const allLbl = el("label", "全部空间可读");
   allLbl.htmlFor = allCb.id;
   allSwitch.append(allCb, allLbl);
 
@@ -1575,7 +1573,7 @@ function buildDomainScopeSelector(initialDomains, onChange) {
   const selectedSet = new Set(Array.isArray(initialDomains) ? initialDomains : []);
 
   const scopedBox = el("div", "", "field-group-block");
-  scopedBox.append(el("div", "勾选允许该 AI 检索（search）的数据空间（多选）", "field-group-label"));
+  scopedBox.append(el("div", "可读空间", "field-group-label"));
 
   const grid = el("div", "", "domain-check-grid");
   const checkboxes = [];
@@ -1598,9 +1596,8 @@ function buildDomainScopeSelector(initialDomains, onChange) {
   }
 
   const customField = el("div", "", "form-field");
-  customField.append(el("label", "附加指定空间（可选，英文逗号分隔）"));
   const customIn = el("input", "", "mono");
-  customIn.placeholder = "例如：notes, health";
+  customIn.placeholder = "其他可读空间（可选，逗号分隔）";
   customIn.spellcheck = false;
   customIn.addEventListener("input", () => { if (onChange) onChange(); });
   customField.append(customIn);
@@ -1628,7 +1625,7 @@ function buildDomainScopeSelector(initialDomains, onChange) {
 
 function buildWritableDomainSelector(initialWritable, { getCanWrite, getClientId, onChange, disabled = false }) {
   const wrap = el("div", "", "field-group-block");
-  wrap.append(el("div", "指定允许写入（新增/修改/删除）的 App 数据空间（不勾选则仅可写入自身独立空间）", "field-group-label"));
+  wrap.append(el("div", "可写 App（默认仅写自身空间）", "field-group-label"));
 
   const initList = Array.isArray(initialWritable) ? initialWritable : [];
   const selfId = typeof getClientId === "function" ? String(getClientId() || "").trim() : "";
@@ -1653,13 +1650,12 @@ function buildWritableDomainSelector(initialWritable, { getCanWrite, getClientId
     checkboxes.push(cb);
   }
   if (!known.length) {
-    grid.append(el("span", "当前尚无已安装的 App 数据空间，可在下方手动输入空间名称。", "help-block"));
+    grid.append(el("span", "暂无已安装 App", "help-block"));
   }
 
   const customField = el("div", "", "form-field");
-  customField.append(el("label", "附加可写 App 空间（可选，英文逗号分隔）"));
   const customIn = el("input", "", "mono");
-  customIn.placeholder = "例如：workout, ledger";
+  customIn.placeholder = "其他可写空间（可选，逗号分隔）";
   customIn.spellcheck = false;
   customIn.disabled = disabled;
   customIn.addEventListener("input", () => { if (onChange) onChange(); });
@@ -2259,47 +2255,31 @@ function renderMcpTab(host) {
   const clients = mcpClients();
   const activeClients = clients.filter((c) => !c.revoked_at);
   const endpointUrl = window.location.origin + "/mcp";
-  const stdioCmd = "python -m continuum.mcp_server.server";
 
-  // Top 3 Filled Summary Tiles (PocketBase v0.43 Settings rhythm)
-  const topRow = el("div", "", "form-row-3");
+  const topRow = el("div", "", "form-row");
 
   const epTile = el("div", "", "form-field readonly-tile");
   const epVal = el("div", "", "readonly-tile-value");
-  epVal.append(createIdPill(endpointUrl, "复制 MCP 端点 URL"));
-  epTile.append(el("div", "Streamable HTTP 端点 (POST)", "readonly-tile-label"), epVal);
-
-  const stdioTile = el("div", "", "form-field readonly-tile");
-  const stdioVal = el("div", "", "readonly-tile-value");
-  stdioVal.append(createIdPill(stdioCmd, "复制 Stdio 桥接命令"));
-  stdioTile.append(el("div", "Stdio 透明桥接命令", "readonly-tile-label"), stdioVal);
+  epVal.append(createIdPill(endpointUrl, "复制 MCP 端点"));
+  epTile.append(el("div", "MCP 端点", "readonly-tile-label"), epVal);
 
   const cntTile = el("div", "", "form-field readonly-tile");
   const cntVal = el("div", "", "readonly-tile-value");
-  cntVal.append(
-    el("span", activeClients.length + " 个活跃"),
-    el("span", "统一认证 + 双轨审计", "label label-success"),
-  );
-  cntTile.append(el("div", "已授权 MCP 客户端", "readonly-tile-label"), cntVal);
+  cntVal.append(el("span", activeClients.length + " 个启用 / 共 " + clients.length + " 个"));
+  cntTile.append(el("div", "客户端", "readonly-tile-label"), cntVal);
 
-  topRow.append(epTile, stdioTile, cntTile);
+  topRow.append(epTile, cntTile);
 
-  // MCP Clients Management Card
   const block = el("section", "", "table-card-block");
   const head = el("div", "", "table-card-head");
-  const headTitle = el("div");
-  headTitle.append(
-    el("div", "AI / MCP 记忆访问权限与空间配置", "table-card-title"),
-    el("div", "数据归属您的个人 Vault 空间而非某个应用。在此为每个 AI 助手单独配置可访问的数据空间、隐私脱敏下限与读写权限，修改后立即生效。", "table-card-desc"),
-  );
-  head.append(headTitle, el("span", clients.length + " 个客户端", "label label-id"));
+  head.append(el("div", "MCP 客户端", "table-card-title"), el("span", clients.length + " 个", "label label-id"));
   block.append(head);
 
   if (!clients.length) {
     const empty = el("div", "", "placeholder-section");
     empty.append(
       svgIcon("shield", 36),
-      el("p", "尚未配置任何 AI / MCP 客户端。点击下方按钮创建一个受限只读或可写的 MCP 凭据，并一键复制客户端配置。"),
+      el("p", "暂无 MCP 客户端"),
       btn("+ 新增 MCP 客户端", "btn btn-sm", openNewMcpClientDialog),
     );
     block.append(empty);
@@ -2308,7 +2288,7 @@ function renderMcpTab(host) {
     const tbl = el("table", "", "pb-table");
     const thead = el("thead");
     const htr = el("tr");
-    for (const col of ["客户端 ID", "名称", "检索空间", "写入空间", "隐私", "暴露工具", "令牌", "状态", ""]) {
+    for (const col of ["客户端", "空间权限", "隐私", "工具", "状态", ""]) {
       htr.append(el("th", col));
     }
     thead.append(htr);
@@ -2317,67 +2297,55 @@ function renderMcpTab(host) {
       const tr = el("tr");
       tr.addEventListener("click", () => inspectMcpClient(cli));
 
-      const idTd = el("td", "", "col-id");
-      idTd.append(createIdPill(cli.app_id, "复制客户端 ID"));
-
-      const nameTd = el("td", cli.name || cli.app_id, "cell-primary");
+      const clientTd = el("td");
+      const clientWrap = el("div", "", "inline-action-btns");
+      clientWrap.append(el("span", cli.name || cli.app_id, "cell-primary"), createIdPill(cli.app_id, "复制 ID"));
+      clientTd.append(clientWrap);
 
       const domTd = el("td");
+      const domWrap = el("div", "", "inline-action-btns");
+      const writableSet = new Set(cli.can_write && Array.isArray(cli.writable_domains) ? cli.writable_domains : []);
       if (cli.allowed_domains === null) {
-        domTd.append(el("span", "全部空间", "label label-warning"));
-      } else if (!cli.allowed_domains.length) {
-        domTd.append(el("span", "仅自身空间", "label label-muted"));
-      } else {
-        for (const d of cli.allowed_domains) domTd.append(el("span", d, "label label-id"));
-      }
-
-      const writeTd = el("td", "", "min-width");
-      if (cli.can_write) {
-        const wWrap = el("div", "", "inline-action-btns");
-        const writeSpaces = [...new Set([cli.app_id, ...(Array.isArray(cli.writable_domains) ? cli.writable_domains : [])])];
-        for (const sp of writeSpaces) {
-          const wsBtn = el("button", sp, "domain-chip-btn");
-          wsBtn.type = "button";
-          wsBtn.title = "点击前往 Collections 查看可写空间「" + sp + "」";
-          wsBtn.addEventListener("click", (e) => {
-            e.stopPropagation();
-            openRecords(sp);
-          });
-          wWrap.append(wsBtn);
+        domWrap.append(el("span", "全部可读", "label label-warning"));
+        for (const wd of writableSet) {
+          domWrap.append(el("span", wd + " 读写", "label label-info"));
         }
-        writeTd.append(wWrap);
       } else {
-        writeTd.append(el("span", "只读", "label label-muted"));
+        const allListed = [...new Set([...(cli.allowed_domains || []), ...writableSet])].sort();
+        if (!allListed.length) {
+          domWrap.append(el("span", cli.can_write ? "仅自身读写" : "无", "label label-muted"));
+        } else {
+          for (const d of allListed) {
+            const isW = writableSet.has(d);
+            domWrap.append(el("span", d + (isW ? " 读写" : " 只读"), "label " + (isW ? "label-info" : "label-id")));
+          }
+        }
       }
+      domTd.append(domWrap);
 
       const privTd = el("td", "", "min-width");
       privTd.append(el("span", "L" + cli.max_privacy_level, "label label-id"));
 
       const exposed = mcpEffectiveExposedTools(cli);
+      const eligible = mcpEligibleTools(cli.allowed_domains, Boolean(cli.can_write));
       const toolTd = el("td", "", "min-width");
-      if (!exposed.length) {
-        toolTd.append(el("span", "已全部隐藏", "label label-warning"));
-      } else {
-        const wrap = el("div", "", "inline-action-btns");
-        const writeTools = new Set(["add", "update", "delete"]);
-        for (const name of exposed) {
-          wrap.append(el("span", name, "label " + (writeTools.has(name) ? "label-info" : "label-id")));
-        }
-        toolTd.append(wrap);
-      }
-
-      const tokTd = el("td", "", "min-width");
-      tokTd.append(el("span", (cli.active_service_tokens || 0) + " 个", "label label-muted"));
+      const toolBadge = el(
+        "span",
+        exposed.length ? exposed.length + "/" + eligible.length : "0",
+        "label " + (exposed.length ? "label-id" : "label-warning"),
+      );
+      toolBadge.title = exposed.length ? exposed.join(", ") : "已隐藏全部工具";
+      toolTd.append(toolBadge);
 
       const stTd = el("td", "", "min-width");
-      stTd.append(cli.revoked_at ? el("span", "已撤销", "label label-danger") : el("span", "已启用", "label label-success"));
+      stTd.append(cli.revoked_at ? el("span", "已撤销", "label label-danger") : el("span", "启用", "label label-success"));
 
       const metaTd = el("td", "", "col-meta");
       const arrow = el("span", "", "row-arrow");
       arrow.append(svgIcon("arrowRight", 16));
       metaTd.append(arrow);
 
-      tr.append(idTd, nameTd, domTd, writeTd, privTd, toolTd, tokTd, stTd, metaTd);
+      tr.append(clientTd, domTd, privTd, toolTd, stTd, metaTd);
       tbody.append(tr);
     }
     tbl.append(thead, tbody);
@@ -2448,7 +2416,7 @@ function openNewMcpClientDialog() {
   writeCb.type = "checkbox";
   writeCb.id = "new-mcp-can-write";
   writeCb.checked = false; // Default read-only for AI agents!
-  const writeLbl = el("label", "允许该 AI 写入数据（默认仅写自身独立空间，可在下方额外勾选指定 App 空间）");
+  const writeLbl = el("label", "允许写入");
   writeLbl.htmlFor = "new-mcp-can-write";
   writeSwitch.append(writeCb, writeLbl);
 
@@ -2618,7 +2586,7 @@ function inspectMcpClient(initialClient) {
       writeCb.id = "edit-mcp-can-write";
       writeCb.checked = Boolean(cli.can_write);
       writeCb.disabled = Boolean(cli.revoked_at);
-      const writeLbl = el("label", "允许该 AI 写入数据（默认可写「" + cli.app_id + "」，可在下方额外指定可写 App 空间）");
+      const writeLbl = el("label", "允许写入");
       writeLbl.htmlFor = "edit-mcp-can-write";
       writeSwitch.append(writeCb, writeLbl);
 
