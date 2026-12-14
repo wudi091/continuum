@@ -512,3 +512,46 @@ def test_descriptions_data_clues_and_global_domain_stage1(tmp_path):
         assert cat["notes/memo"]["desc"] == "个人日常随手笔记"
         assert "samples" not in cat["notes/memo"]
 
+        # 4. Safe non-breaking schema upgrade adding description & aliases (and older installer stays compatible)
+        up = client.put("/v1/apps/workout/installation", json={
+            "name": "Workout",
+            "domain": "workout",
+            "tables": {
+                "exercise": {"data_schema": {"type": "object", "properties": {"key": {"type": "string"}}}},
+                "session": {
+                    "description": "每次实际完成的健身训练记录",
+                    "search_aliases": ["训练记录", "训练", "练"],
+                    "search_role": "fact",
+                    "data_schema": {"type": "object", "properties": {"key": {"type": "string"}}},
+                },
+                "weigh_in": {
+                    "description": "每日体重称重记录",
+                    "data_schema": {
+                        "type": "object",
+                        "properties": {"kg": {"type": "number", "description": "体重公斤数"}},
+                    },
+                },
+            },
+        })
+        up.raise_for_status()
+        sess_tbl = next(t for t in up.json()["tables"] if t["kind"] == "session")
+        assert sess_tbl["schema_version"] == 2
+        assert sess_tbl["definition"]["description"] == "每次实际完成的健身训练记录"
+        # Now "2026年12月练了几次？" hits Stage 1 directly (0 model calls!)
+        seen_tables.clear()
+        fast_cnt = ask("2026年12月练了几次？")
+        assert fast_cnt["search_plan"]["intent_source"] == "template"
+        assert fast_cnt["structured"]["value"] == 2
+        assert not seen_tables
+        # Older frontend re-installing without description/aliases is accepted as a no-op
+        noop = client.put("/v1/apps/workout/installation", json={
+            "name": "Workout",
+            "domain": "workout",
+            "tables": {
+                "session": {"data_schema": {"type": "object", "properties": {"key": {"type": "string"}}}},
+            },
+        })
+        noop.raise_for_status()
+        assert next(t for t in noop.json()["tables"] if t["kind"] == "session")["schema_version"] == 2
+
+

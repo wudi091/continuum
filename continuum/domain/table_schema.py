@@ -165,6 +165,7 @@ class TableDefinition(BaseModel):
         return (
             json.dumps(previous.data_schema, sort_keys=True) == json.dumps(restricted, sort_keys=True)
             and {key: value for key, value in self.references.items() if key in fields} == previous.references
+            and previous.description in (None, self.description)
             and previous.search_role in (None, self.search_role)
             and set(previous.search_aliases).issubset(self.search_aliases)
             and set(previous.search_summary_terms).issubset(self.search_summary_terms)
