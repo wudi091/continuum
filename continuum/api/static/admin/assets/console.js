@@ -1624,7 +1624,8 @@ function buildMcpPermissionMatrix({
     else modes.set(dom, "none");
   }
 
-  let ownSpaceChecked = Boolean(initialCanWrite);
+  // Only treat standalone own-space write as explicitly enabled when no App has writable_domains
+  let ownSpaceChecked = Boolean(initialCanWrite) && writableInit.length === 0;
 
   const listEl = el("div", "", "app-perm-list");
   const rowRefs = new Map();
