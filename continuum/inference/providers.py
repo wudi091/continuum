@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import gc
 import json
+import os
 import re
 import secrets
 import socket
@@ -22,23 +23,42 @@ class _NoInferenceRedirect(HTTPRedirectHandler):
         return None
 
 
+def _should_use_grammar(model_name: str = "", override: bool | None = None) -> bool:
+    if override is not None:
+        return override
+    env = os.environ.get("CONTINUUM_JSON_GRAMMAR", "").strip().lower()
+    if env in ("0", "false", "no", "off"):
+        return False
+    if env in ("1", "true", "yes", "on"):
+        return True
+    # Dedicated fine-tuned planner GGUFs emit exact schema JSON natively; skipping llama.cpp's
+    # per-token GBNF grammar mask yields a 5x-10x speedup on low-power ARM64 SBCs while Pydantic
+    # still validates every field strictly in Python.
+    return "planner" not in model_name.lower()
+
+
 class LlamaServerJSONProvider:
     """Use a configured llama.cpp server through the same structured-model interface as GGUF."""
 
-    def __init__(self, endpoint: str, *, model: str = "", api_key: str = "") -> None:
+    def __init__(self, endpoint: str, *, model: str = "", api_key: str = "", use_grammar: bool | None = None) -> None:
         url = urlsplit(endpoint)
         if url.scheme not in ("http", "https") or not url.hostname or url.username is not None or url.fragment:
             raise ValueError("CONTINUUM_SEARCH_ENDPOINT must be an HTTP(S) chat completions URL")
         self._endpoint = endpoint
         self._model = model
+        self._use_grammar = _should_use_grammar(model, use_grammar)
         self._headers = {"Content-Type": "application/json"}
         if api_key:
             self._headers["Authorization"] = f"Bearer {api_key}"
         self._opener = build_opener(ProxyHandler({}), _NoInferenceRedirect())
 
     def complete_json(self, messages: list[dict[str, str]], schema: dict[str, Any], *, max_tokens: int) -> str:
-        payload = {"messages": messages, "response_format": {"type": "json_object", "schema": schema},
-                   "temperature": 0.0, "max_tokens": max_tokens, "stream": False, "cache_prompt": True}
+        payload: dict[str, Any] = {
+            "messages": messages,
+            "temperature": 0.0, "max_tokens": max_tokens, "stream": False, "cache_prompt": True,
+        }
+        if self._use_grammar:
+            payload["response_format"] = {"type": "json_object", "schema": schema}
         if self._model:
             payload["model"] = self._model
         request = Request(self._endpoint, data=json.dumps(payload, ensure_ascii=False).encode(), headers=self._headers)
@@ -69,7 +89,7 @@ class ManagedLlamaServer(LlamaServerJSONProvider):
             port = listener.getsockname()[1]
         root = f"http://127.0.0.1:{port}"
         key = secrets.token_urlsafe(24)
-        super().__init__(root + "/v1/chat/completions", api_key=key)
+        super().__init__(root + "/v1/chat/completions", api_key=key, use_grammar=_should_use_grammar(model_path.name))
         self._process = subprocess.Popen(
             [str(executable), "--model", str(model_path), "--host", "127.0.0.1", "--port", str(port),
              "--api-key", key, "--offline", "--no-webui", "--reasoning", "off", "--parallel", "1",
@@ -136,6 +156,7 @@ class LlamaCppGGUFProvider:
     ) -> None:
         self.model_path = Path(model_path)
         self.model_id = f"gguf:{self.model_path.stem}"
+        self._use_grammar = _should_use_grammar(self.model_path.name)
         self.n_ctx = n_ctx
         self.n_threads = n_threads if n_threads is not None else default_cpu_threads()
         self._llama: Any = None
@@ -172,12 +193,14 @@ class LlamaCppGGUFProvider:
     ) -> str:
         if self._llama is None:
             raise RuntimeError(f"Model {self.model_id} has been unloaded.")
-        response = self._llama.create_chat_completion(
-            messages=messages,
-            response_format={"type": "json_object", "schema": schema},
-            temperature=0.0,
-            max_tokens=max_tokens,
-        )
+        kwargs: dict[str, Any] = {
+            "messages": messages,
+            "temperature": 0.0,
+            "max_tokens": max_tokens,
+        }
+        if self._use_grammar:
+            kwargs["response_format"] = {"type": "json_object", "schema": schema}
+        response = self._llama.create_chat_completion(**kwargs)
         return str(response["choices"][0]["message"]["content"])
 
     def close(self) -> None:
