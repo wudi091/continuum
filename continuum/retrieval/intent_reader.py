@@ -106,7 +106,13 @@ class SearchIntentReader:
                     return self._model.complete_json(messages, schema, max_tokens=max_tokens)
                 except (ImportError, OSError, HTTPException, RuntimeError, ValueError, MemoryError) as exc:
                     logging.getLogger(__name__).warning("Structured search inference failed (%s)", type(exc).__name__)
-                    if self._path is not None and self._model is not None:
+                    keep_alive = (
+                        isinstance(exc, TimeoutError)
+                        and self._model is not None
+                        and getattr(self._model, "is_alive", lambda: False)()
+                        and (self.preference != "auto" or device != "gpu")
+                    )
+                    if self._path is not None and self._model is not None and not keep_alive:
                         self._model.close()
                         self._model = None
                     if self.preference != "auto" or device != "gpu":

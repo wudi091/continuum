@@ -335,6 +335,19 @@ def _plan_json_schema(table_summary: Mapping[str, Mapping[str, Any]], date_ids: 
     }, ["mode", "table", "dates", "order", "take", "offset", "filters", "measure", "operands"])
 
 
+def prewarm_messages(catalog: TableCatalog) -> list[dict[str, str]]:
+    """Build a canonical prefix prompt so llama-server warms _SYSTEM_PROMPT + catalog into KV cache."""
+    payload = {
+        "tables": catalog.summary(),
+        "dates": {},
+        "question": "",
+    }
+    return [
+        {"role": "system", "content": _SYSTEM_PROMPT},
+        {"role": "user", "content": json.dumps(payload, ensure_ascii=False, separators=(",", ":"))},
+    ]
+
+
 def plan_unified_query(
     question: str,
     catalog: TableCatalog,

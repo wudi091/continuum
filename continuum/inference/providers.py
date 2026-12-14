@@ -62,7 +62,7 @@ class LlamaServerJSONProvider:
         if self._model:
             payload["model"] = self._model
         request = Request(self._endpoint, data=json.dumps(payload, ensure_ascii=False).encode(), headers=self._headers)
-        with self._opener.open(request, timeout=120) as response:
+        with self._opener.open(request, timeout=300) as response:
             data = json.load(response)
         try:
             content = data["choices"][0]["message"]["content"]
@@ -128,6 +128,9 @@ class ManagedLlamaServer(LlamaServerJSONProvider):
             for line in stream:
                 if match := re.search(rb"offloaded (\d+)(?:/\d+)? layers", line):
                     self.offloaded_layers = int(match[1])
+
+    def is_alive(self) -> bool:
+        return self._process.poll() is None
 
     def close(self) -> None:
         super().close()

@@ -94,12 +94,22 @@ class StructuredPlanner:
                     self._cache.popitem(last=False)
         return body
 
-    def prewarm_reader(self, reader: SearchIntentReader) -> None:
+    def prewarm_reader(
+        self,
+        reader: SearchIntentReader,
+        *,
+        prefix_messages: Callable[[], list[dict[str, str]]] | None = None,
+    ) -> None:
         def warm() -> None:
             res = reader.complete_json(
                 [{"role": "user", "content": '只返回 JSON {"ready":true}。'}],
                 _object({"ready": {"type": "boolean"}}), max_tokens=24,
             )
+            if res is not None and prefix_messages is not None and reader.runtime == "llama-server":
+                try:
+                    reader.complete_json(prefix_messages(), _object({}), max_tokens=1)
+                except Exception:
+                    pass
             with self._lock:
                 self._healthy = res is not None
 

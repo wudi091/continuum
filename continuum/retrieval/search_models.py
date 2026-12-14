@@ -187,7 +187,13 @@ class SearchModels:
         if reader is not None and reader is not self._injected:
             reader.close()
 
-    def _switch(self, model_id: str, device: Device, persist: bool) -> bool:
+    def _switch(
+        self,
+        model_id: str,
+        device: Device,
+        persist: bool,
+        prewarm_messages: Callable[[], list[dict[str, str]]] | None = None,
+    ) -> bool:
         with self._lock:
             previous, current, previous_device = self._active, self.reader, self._device
             self.reader = None
@@ -200,6 +206,11 @@ class SearchModels:
                     pending = Path(staging) / "selection"
                     pending.write_text(json.dumps({"model_id": model_id, "device": device}), encoding="utf-8")
                     pending.replace(self._selection_file)
+            if prewarm_messages is not None and candidate.runtime == "llama-server":
+                try:
+                    candidate.complete_json(prewarm_messages(), _object({}), max_tokens=1)
+                except Exception:
+                    pass
         except Exception as exc:
             error = str(exc) if isinstance(exc, SearchModelError) else "无法加载模型或保存模型设置。"
             _LOG.warning("Search model switch failed (%s)", type(exc).__name__)
@@ -221,7 +232,15 @@ class SearchModels:
             self._activation = {"id": model_id, "device": device, "status": "ready"}
         return True
 
-    def activate(self, model_id: str, planner: StructuredPlanner, *, device: Device = "auto", persist: bool = True) -> None:
+    def activate(
+        self,
+        model_id: str,
+        planner: StructuredPlanner,
+        *,
+        device: Device = "auto",
+        persist: bool = True,
+        prewarm_messages: Callable[[], list[dict[str, str]]] | None = None,
+    ) -> None:
         if device not in ("auto", "cpu", "gpu"):
             raise SearchModelError("请选择自动、CPU 或 GPU。")
         configured = model_id == _CONFIGURED and self._configured_name is not None
@@ -240,10 +259,15 @@ class SearchModels:
             loading = self._activation is not None and self._activation["status"] == "loading"
             if not loading and model_id == self._active and device == self._device and self.reader and not self.reader.fallback:
                 return
-            planner.reload(lambda: self._switch(model_id, device, persist))
+            planner.reload(lambda: self._switch(model_id, device, persist, prewarm_messages=prewarm_messages))
             self._activation = {"id": model_id, "device": device, "status": "loading"}
 
-    def restore(self, planner: StructuredPlanner) -> bool:
+    def restore(
+        self,
+        planner: StructuredPlanner,
+        *,
+        prewarm_messages: Callable[[], list[dict[str, str]]] | None = None,
+    ) -> bool:
         model_id = ""
         try:
             raw = self._selection_file.read_text(encoding="utf-8").strip()
@@ -253,7 +277,7 @@ class SearchModels:
             if not isinstance(model_id, str):
                 raise SearchModelError("模型设置无效。")
             if model_id and (model_id != self._active or device != self._device):
-                self.activate(model_id, planner, device=device, persist=False)
+                self.activate(model_id, planner, device=device, persist=False, prewarm_messages=prewarm_messages)
                 return True
         except FileNotFoundError:
             pass

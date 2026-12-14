@@ -350,3 +350,89 @@ def test_live_switch_waits_for_inference_and_replaces_cached_plans(tmp_path, mon
         assert _settled(client, "activation")["active"] == "second.gguf"
         assert ask(client)["results"][0]["entity_id"] == "session-1"
     assert not running
+
+
+def test_structured_prewarm_warms_planner_prefix(tmp_path, monkeypatch):
+    calls = []
+
+    class Runner:
+        def __init__(self, executable, model_path, *, device):
+            self.device = device
+            self.offloaded_layers = 0
+
+        def complete_json(self, messages, schema, *, max_tokens):
+            calls.append((messages, max_tokens))
+            if "ready" in schema.get("properties", {}):
+                return {"ready": True}
+            return "{}"
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(devices, "llama_server", lambda _: Path("llama-server"))
+    monkeypatch.setattr(devices, "server_devices", lambda _: ())
+    monkeypatch.setattr(devices, "python_gpu", lambda: False)
+    monkeypatch.setattr(intent_reader, "ManagedLlamaServer", Runner)
+    monkeypatch.delenv("CONTINUUM_SEARCH_ENDPOINT", raising=False)
+    library = tmp_path / "models"
+    library.mkdir()
+    (library / "planner.gguf").write_bytes(GGUF)
+    (tmp_path / "search-model.txt").write_text(json.dumps({"model_id": "planner.gguf", "device": "cpu"}), encoding="utf-8")
+
+    app = create_backend_app(
+        tmp_path, models_dir=library, admin_token="model-admin",
+        enable_semantic_search=False, enable_background_worker=False, structured_prewarm=True,
+    )
+    with TestClient(app, headers=ADMIN) as client:
+        assert _settled(client, "activation")["active"] == "planner.gguf"
+    assert len(calls) == 2
+    assert calls[1][1] == 1
+    assert calls[1][0][0]["role"] == "system"
+    assert json.loads(calls[1][0][1]["content"])["question"] == ""
+
+
+def test_timeout_keeps_live_llama_server_alive(tmp_path, monkeypatch):
+    opened = 0
+    closed = 0
+    alive = True
+    attempt = 0
+
+    class Runner:
+        def __init__(self, executable, model_path, *, device):
+            nonlocal opened
+            opened += 1
+            self.device = device
+
+        def is_alive(self):
+            return alive
+
+        def complete_json(self, messages, schema, *, max_tokens):
+            nonlocal attempt
+            attempt += 1
+            if attempt in (1, 3):
+                raise TimeoutError("timed out")
+            return {"ready": True}
+
+        def close(self):
+            nonlocal closed
+            closed += 1
+
+    monkeypatch.setattr(intent_reader, "ManagedLlamaServer", Runner)
+    reader = intent_reader.SearchIntentReader(tmp_path / "planner.gguf", server=Path("llama-server"), device="cpu")
+    try:
+        # First timeout with live process preserves llama-server and its KV cache
+        assert reader.complete_json([{"role": "user", "content": "hi"}], {}, max_tokens=16) is None
+        assert opened == 1 and closed == 0
+        # Next request reuses the exact same process
+        assert reader.complete_json([{"role": "user", "content": "hi"}], {}, max_tokens=16) == {"ready": True}
+        assert opened == 1 and closed == 0
+        # Timeout after process died closes and reopens cleanly
+        alive = False
+        assert reader.complete_json([{"role": "user", "content": "hi"}], {}, max_tokens=16) is None
+        assert closed == 1
+        alive = True
+        assert reader.complete_json([{"role": "user", "content": "hi"}], {}, max_tokens=16) == {"ready": True}
+        assert opened == 2
+    finally:
+        reader.close()
+

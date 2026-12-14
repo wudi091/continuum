@@ -70,7 +70,7 @@ from continuum.mcp_server.gateway import ALL_MCP_TOOL_NAMES, ContinuumMCPGateway
 from continuum.records import RecordWriter
 from continuum.retrieval.calendar import search_bound, search_range, search_timezone
 from continuum.retrieval.intent_reader import SearchIntentReader, SearchModel
-from continuum.retrieval.query_planner import build_table_catalog, execute_unified_plan, table_label
+from continuum.retrieval.query_planner import build_table_catalog, execute_unified_plan, prewarm_messages, table_label
 from continuum.retrieval.query_templates import (
     list_preset_templates,
     match_preset_template,
@@ -698,13 +698,18 @@ def create_backend_app(
 
     planner = StructuredPlanner(complete_search_json, structured_timeout)
 
+    def build_prewarm_messages() -> list[dict[str, str]]:
+        return prewarm_messages(build_table_catalog(state.index.list_table_schemas(None)))
+
+    prewarm_fn = build_prewarm_messages if structured_prewarm else None
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         state.start_background_worker()
         try:
-            restored = state.search_models.restore(planner)
+            restored = state.search_models.restore(planner, prewarm_messages=prewarm_fn)
             if not restored and structured_prewarm and state.intent_reader:
-                planner.prewarm_reader(state.intent_reader)
+                planner.prewarm_reader(state.intent_reader, prefix_messages=prewarm_fn)
             yield
         finally:
             await run_in_threadpool(planner.close)
@@ -1097,7 +1102,7 @@ def create_backend_app(
         req: SearchModelActivationRequest, _admin: AppClientRecord = Depends(require_admin),
     ) -> dict[str, Any]:
         try:
-            state.search_models.activate(req.model_id, planner, device=req.device)
+            state.search_models.activate(req.model_id, planner, device=req.device, prewarm_messages=prewarm_fn)
         except SearchModelError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         except PlanningUnavailable as exc:
