@@ -166,6 +166,7 @@ class CreateAppRequest(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     client_kind: Literal["app", "mcp"] = "app"
     allowed_domains: list[str] | None = None
+    writable_domains: list[str] | None = None
     allowed_mcp_tools: list[str] | None = None
     max_privacy_level: int = Field(default=1, ge=0, le=2)
     can_write: bool = True
@@ -179,6 +180,7 @@ class CreateAppRequest(BaseModel):
 class UpdateAppRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     allowed_domains: list[str] | None = None
+    writable_domains: list[str] | None = None
     allowed_mcp_tools: list[str] | None = None
     max_privacy_level: int | None = Field(default=None, ge=0, le=2)
     can_write: bool | None = None
@@ -1318,6 +1320,11 @@ def create_backend_app(
         cleaned_domains: list[str] | None = None
         if req.allowed_domains is not None:
             cleaned_domains = sorted({_validate_identifier(d, "domain") for d in req.allowed_domains})
+        cleaned_writable: list[str] | None = None
+        if req.writable_domains is not None:
+            cleaned_writable = sorted({_validate_identifier(d, "domain") for d in req.writable_domains})
+            if cleaned_domains is not None and cleaned_writable:
+                cleaned_domains = sorted(set(cleaned_domains) | set(cleaned_writable))
         try:
             validated_uris = [validate_redirect_uri(u) for u in req.redirect_uris]
         except AuthError as exc:
@@ -1340,6 +1347,11 @@ def create_backend_app(
                 if should_issue:
                     issued_token, token_expires_at = issue_initial_app_token(app_id, req.service_token_ttl_days, request)
 
+        eff_can_write = req.can_write
+        if req.client_kind == "mcp" and req.max_privacy_level >= int(PrivacyLevel.L2_AGGREGATE):
+            eff_can_write = False
+            cleaned_writable = []
+
         try:
             record = state.index.register_app_client(
                 app_id=app_id,
@@ -1347,9 +1359,10 @@ def create_backend_app(
                 token_hash=sentinel_hash,
                 client_kind=req.client_kind,
                 allowed_domains=cleaned_domains,
+                writable_domains=cleaned_writable,
                 allowed_mcp_tools=cleaned_tools,
                 max_privacy_level=PrivacyLevel(req.max_privacy_level),
-                can_write=req.can_write,
+                can_write=eff_can_write,
                 is_admin=req.is_admin,
                 provision=provision,
             )
@@ -1515,18 +1528,41 @@ def create_backend_app(
         if update_domains and req.allowed_domains is not None:
             cleaned_domains = sorted({_validate_identifier(d, "domain") for d in req.allowed_domains})
 
+        update_writable = "writable_domains" in req.model_fields_set
+        cleaned_writable: list[str] | None = None
+        if update_writable and req.writable_domains is not None:
+            cleaned_writable = sorted({_validate_identifier(d, "domain") for d in req.writable_domains})
+            if update_domains and cleaned_domains is not None and cleaned_writable:
+                cleaned_domains = sorted(set(cleaned_domains) | set(cleaned_writable))
+
         update_tools = "allowed_mcp_tools" in req.model_fields_set
         cleaned_tools = _validate_mcp_tools(req.allowed_mcp_tools) if update_tools else None
+
+        existing_client = state.index.get_app_client(clean_id)
+        if existing_client is None or existing_client.revoked_at is not None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Active client not found: {clean_id}")
+        eff_priv_val = (
+            req.max_privacy_level
+            if req.max_privacy_level is not None
+            else int(existing_client.max_privacy_level)
+        )
+        eff_can_write = req.can_write
+        if existing_client.client_kind == "mcp" and eff_priv_val >= int(PrivacyLevel.L2_AGGREGATE):
+            eff_can_write = False
+            update_writable = True
+            cleaned_writable = []
 
         updated = state.index.update_app_client(
             clean_id,
             name=clean_name,
             update_allowed_domains=update_domains,
             allowed_domains=cleaned_domains,
+            update_writable_domains=update_writable,
+            writable_domains=cleaned_writable,
             update_allowed_mcp_tools=update_tools,
             allowed_mcp_tools=cleaned_tools,
             max_privacy_level=PrivacyLevel(req.max_privacy_level) if req.max_privacy_level is not None else None,
-            can_write=req.can_write,
+            can_write=eff_can_write,
         )
         if updated is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Active client not found: {clean_id}")
@@ -1547,6 +1583,7 @@ def create_backend_app(
             detail={
                 "client_kind": updated.client_kind,
                 "allowed_domains": updated.allowed_domains,
+                "writable_domains": updated.writable_domains,
                 "allowed_mcp_tools": updated.allowed_mcp_tools,
                 "max_privacy_level": int(updated.max_privacy_level),
                 "can_write": updated.can_write,

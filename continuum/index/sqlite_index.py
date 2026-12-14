@@ -326,6 +326,7 @@ class SQLiteReadIndex(ReadIndex):
                                                 CHECK (client_kind IN ('app', 'mcp')),
                         token_hash              TEXT UNIQUE NOT NULL,
                         allowed_domains_json    TEXT,
+                        writable_domains_json   TEXT,
                         allowed_mcp_tools_json  TEXT,
                         max_privacy_level       INTEGER NOT NULL DEFAULT 1
                                                 CHECK (max_privacy_level IN (0, 1, 2)),
@@ -426,6 +427,8 @@ class SQLiteReadIndex(ReadIndex):
                     self._conn.execute("ALTER TABLE app_clients ADD COLUMN client_kind TEXT NOT NULL DEFAULT 'app'")
                 if "allowed_mcp_tools_json" not in app_cols:
                     self._conn.execute("ALTER TABLE app_clients ADD COLUMN allowed_mcp_tools_json TEXT")
+                if "writable_domains_json" not in app_cols:
+                    self._conn.execute("ALTER TABLE app_clients ADD COLUMN writable_domains_json TEXT")
                 self._conn.execute(
                     "CREATE INDEX IF NOT EXISTS idx_events_entity ON events_idx (entity_id, revision)"
                 )
@@ -1221,6 +1224,7 @@ class SQLiteReadIndex(ReadIndex):
     def _row_to_app_client(row: sqlite3.Row) -> AppClientRecord:
         cols = set(row.keys())
         allowed_raw = row["allowed_domains_json"]
+        writable_raw = row["writable_domains_json"] if "writable_domains_json" in cols else None
         tools_raw = row["allowed_mcp_tools_json"] if "allowed_mcp_tools_json" in cols else None
         kind_val = str(row["client_kind"]) if "client_kind" in cols and row["client_kind"] else "app"
         return AppClientRecord(
@@ -1228,6 +1232,7 @@ class SQLiteReadIndex(ReadIndex):
             name=str(row["name"]),
             client_kind="mcp" if kind_val == "mcp" else "app",
             allowed_domains=json.loads(allowed_raw) if allowed_raw is not None else None,
+            writable_domains=json.loads(writable_raw) if writable_raw is not None else None,
             allowed_mcp_tools=json.loads(tools_raw) if tools_raw is not None else None,
             max_privacy_level=PrivacyLevel(int(row["max_privacy_level"])),
             can_write=bool(row["can_write"]),
@@ -1244,6 +1249,7 @@ class SQLiteReadIndex(ReadIndex):
         token_hash: str,
         client_kind: str = "app",
         allowed_domains: list[str] | None = None,
+        writable_domains: list[str] | None = None,
         allowed_mcp_tools: list[str] | None = None,
         max_privacy_level: PrivacyLevel = PrivacyLevel.L1_CONTROLLED,
         can_write: bool = True,
@@ -1255,6 +1261,7 @@ class SQLiteReadIndex(ReadIndex):
             name=name,
             client_kind="mcp" if client_kind == "mcp" else "app",
             allowed_domains=allowed_domains,
+            writable_domains=writable_domains,
             allowed_mcp_tools=allowed_mcp_tools,
             max_privacy_level=max_privacy_level,
             can_write=can_write,
@@ -1272,8 +1279,8 @@ class SQLiteReadIndex(ReadIndex):
             """
             INSERT INTO app_clients (
                 app_id, name, client_kind, token_hash, allowed_domains_json,
-                allowed_mcp_tools_json, max_privacy_level, can_write, is_admin, created_at, revoked_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+                writable_domains_json, allowed_mcp_tools_json, max_privacy_level, can_write, is_admin, created_at, revoked_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
             """,
             (
                 app.app_id,
@@ -1281,6 +1288,7 @@ class SQLiteReadIndex(ReadIndex):
                 app.client_kind,
                 token_hash,
                 json.dumps(app.allowed_domains, ensure_ascii=False) if app.allowed_domains is not None else None,
+                json.dumps(app.writable_domains, ensure_ascii=False) if app.writable_domains is not None else None,
                 json.dumps(app.allowed_mcp_tools, ensure_ascii=False) if app.allowed_mcp_tools is not None else None,
                 int(app.max_privacy_level),
                 int(app.can_write),
@@ -1296,6 +1304,8 @@ class SQLiteReadIndex(ReadIndex):
         name: str | None = None,
         update_allowed_domains: bool = False,
         allowed_domains: list[str] | None = None,
+        update_writable_domains: bool = False,
+        writable_domains: list[str] | None = None,
         update_allowed_mcp_tools: bool = False,
         allowed_mcp_tools: list[str] | None = None,
         max_privacy_level: PrivacyLevel | None = None,
@@ -1307,19 +1317,21 @@ class SQLiteReadIndex(ReadIndex):
                 return None
             new_name = name if name is not None else existing.name
             new_domains = allowed_domains if update_allowed_domains else existing.allowed_domains
+            new_writable = writable_domains if update_writable_domains else existing.writable_domains
             new_tools = allowed_mcp_tools if update_allowed_mcp_tools else existing.allowed_mcp_tools
             new_priv = max_privacy_level if max_privacy_level is not None else existing.max_privacy_level
             new_write = can_write if can_write is not None else existing.can_write
             self._conn.execute(
                 """
                 UPDATE app_clients
-                SET name = ?, allowed_domains_json = ?, allowed_mcp_tools_json = ?,
+                SET name = ?, allowed_domains_json = ?, writable_domains_json = ?, allowed_mcp_tools_json = ?,
                     max_privacy_level = ?, can_write = ?
                 WHERE app_id = ? AND revoked_at IS NULL
                 """,
                 (
                     new_name,
                     json.dumps(new_domains, ensure_ascii=False) if new_domains is not None else None,
+                    json.dumps(new_writable, ensure_ascii=False) if new_writable is not None else None,
                     json.dumps(new_tools, ensure_ascii=False) if new_tools is not None else None,
                     int(new_priv),
                     int(new_write),

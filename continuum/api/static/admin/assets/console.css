@@ -2213,6 +2213,147 @@ dialog.overlay-panel::backdrop {
   background: var(--inputFocusColor);
 }
 
+.app-perm-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--surfaceAlt3Color);
+  border-radius: var(--borderRadius);
+  overflow: hidden;
+  background: var(--surfaceColor);
+}
+
+.app-perm-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--surfaceAlt2Color);
+}
+
+.app-perm-row:first-child {
+  border-top: none;
+}
+
+.app-perm-name {
+  font-family: var(--monospaceFontFamily);
+  font-size: var(--smFontSize);
+  font-weight: 600;
+  color: var(--surfaceTxtColor);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.perm-seg {
+  display: inline-flex;
+  align-items: center;
+  background: var(--inputColor);
+  border: 1px solid var(--surfaceAlt3Color);
+  border-radius: var(--borderRadius);
+  padding: 2px;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.perm-seg-btn {
+  border: none;
+  background: transparent;
+  color: var(--surfaceTxtHintColor);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: calc(var(--borderRadius) - 1px);
+  cursor: pointer;
+  transition: background var(--speed), color var(--speed);
+}
+
+.perm-seg-btn:hover:not(:disabled):not(.is-active) {
+  color: var(--surfaceTxtColor);
+  background: var(--surfaceAlt2Color);
+}
+
+.perm-seg-btn.is-active {
+  background: var(--surfaceColor);
+  color: var(--surfaceTxtColor);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.perm-seg-btn.is-active[data-mode="read"] {
+  background: var(--surfaceSuccessColor);
+  color: var(--successColor);
+}
+
+.perm-seg-btn.is-active[data-mode="write"] {
+  background: color-mix(in srgb, var(--infoColor), transparent 85%);
+  color: var(--infoColor);
+}
+
+.perm-seg-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.add-custom-space-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.add-custom-space-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.mcp-advanced-tools {
+  border: 1px solid var(--surfaceAlt3Color);
+  border-radius: var(--borderRadius);
+  background: var(--surfaceColor);
+}
+
+.mcp-advanced-tools > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  font-size: var(--smFontSize);
+  font-weight: 600;
+  color: var(--surfaceTxtHintColor);
+  cursor: pointer;
+  user-select: none;
+}
+
+.mcp-advanced-tools > summary::-webkit-details-marker {
+  display: none;
+}
+
+.mcp-advanced-tools > summary::after {
+  content: "展开";
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--surfaceTxtHintColor);
+}
+
+.mcp-advanced-tools[open] > summary::after {
+  content: "收起";
+}
+
+.mcp-advanced-tools-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 12px 12px;
+  border-top: 1px solid var(--surfaceAlt2Color);
+  padding-top: 10px;
+}
+
+.perm-hint-warn {
+  font-size: 12px;
+  color: var(--warningColor, #b45309);
+  margin: 0;
+}
+
 .tool-toggle-item.is-selected {
   background: var(--surfaceSuccessColor);
   border-color: color-mix(in srgb, var(--successColor), transparent 45%);

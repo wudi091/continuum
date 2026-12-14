@@ -164,14 +164,13 @@ def test_mcp_scoped_readonly_app_enforces_domain_privacy_and_write_denial(tmp_pa
         assert mcp_cli.get("/mcp", headers={"Authorization": f"Bearer {token}"}).status_code == 405
         assert mcp_cli.delete("/mcp", headers={"Authorization": f"Bearer {token}"}).status_code == 204
 
-        # 2. tools/list ONLY exposes `search` for read-only client (`add` hidden; legacy tools removed)
+        # 2. tools/list ONLY exposes read tools (`search`, `list_schemas`) for read-only client (`add`/`update`/`delete` hidden)
         tools_res = _mcp_call(mcp_cli, token, {"jsonrpc": "2.0", "id": 3, "method": "tools/list"})
         tool_names = [t["name"] for t in tools_res.json()["result"]["tools"]]
-        assert tool_names == ["search"]
+        assert tool_names == ["search", "list_schemas"]
 
         # 3. Removed legacy tools return JSON-RPC -32602 (Unknown MCP tool)
         for removed in (
-            "list_schemas",
             "query_records",
             "timeline_query",
             "search_memory",
@@ -284,9 +283,9 @@ def test_mcp_writable_agent_commit_idempotency_and_instant_revocation(tmp_path: 
         token = r_app.json()["api_token"]
         mcp_cli = TestClient(app)
 
-        # 1. tools/list exposes exactly `search` and `add` (and `add` schema has no `domain` param)
+        # 1. tools/list exposes read + write tools (and `add` has no `domain` param when writable_domains is unset)
         tool_defs = _mcp_call(mcp_cli, token, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).json()["result"]["tools"]
-        assert [t["name"] for t in tool_defs] == ["search", "add"]
+        assert [t["name"] for t in tool_defs] == ["search", "list_schemas", "add", "update", "delete"]
         add_def = next(t for t in tool_defs if t["name"] == "add")
         assert "domain" not in add_def["inputSchema"]["properties"]
 
@@ -367,7 +366,7 @@ def test_mcp_writable_agent_commit_idempotency_and_instant_revocation(tmp_path: 
                     },
                 },
             ).json()["result"]
-            assert r_cross["isError"] is True and "exclusively to its own space" in r_cross["content"][0]["text"]
+            assert r_cross["isError"] is True and "not permitted to write to domain" in r_cross["content"][0]["text"]
 
         # 5. Instant revocation via DELETE /v1/apps/fitness-coach kills MCP access immediately
         assert admin_cli.delete("/v1/apps/fitness-coach", headers=csrf_hdr).status_code == 200
@@ -593,7 +592,7 @@ def test_mcp_client_kind_filtering_and_live_permission_patch(tmp_path: Path) -> 
             t["name"]
             for t in _mcp_call(mcp_cli, token, {"jsonrpc": "2.0", "id": 3, "method": "tools/list"}).json()["result"]["tools"]
         ]
-        assert tools_after == ["search", "add"]
+        assert tools_after == ["search", "list_schemas", "add", "update", "delete"]
 
         # PATCH allowed_domains=null grants all domains + L0 floor
         r_all = admin_cli.patch(
@@ -635,7 +634,7 @@ def test_mcp_tool_exposure_allowlist_and_live_toggle(tmp_path: Path) -> None:
         )
 
         # 1. Removed or unknown tool names in allowed_mcp_tools are rejected with 422
-        for bad_tool in ("query_records", "append_event", "list_schemas", "drop_database"):
+        for bad_tool in ("query_records", "append_event", "drop_database"):
             r_bad = admin_cli.post(
                 "/v1/apps",
                 headers=csrf_hdr,
@@ -778,7 +777,7 @@ def test_mcp_tool_exposure_allowlist_and_live_toggle(tmp_path: Path) -> None:
             t["name"]
             for t in _mcp_call(mcp_cli, token, {"jsonrpc": "2.0", "id": 9, "method": "tools/list"}).json()["result"]["tools"]
         ]
-        assert listed_auto == ["search"]
+        assert listed_auto == ["search", "list_schemas"]
 
         evs_final = admin_cli.get("/v1/auth/events?limit=30", headers=csrf_hdr).json()["events"]
         assert any(
@@ -787,3 +786,174 @@ def test_mcp_tool_exposure_allowlist_and_live_toggle(tmp_path: Path) -> None:
             and "allowed_mcp_tools" in e.get("detail", {})
             for e in evs_final
         )
+
+
+def test_mcp_per_app_writable_domains_crud_schema_validation_and_isolation(tmp_path: Path) -> None:
+    app = create_backend_app(tmp_path / "data", enable_semantic_search=False)
+    with TestClient(app) as admin_cli:
+        csrf_hdr = _bootstrap_admin(admin_cli)
+
+        # Install 3 apps: workout (will be read+write), ledger (read-only), diary (no access)
+        admin_cli.put("/v1/apps/opengym/installation", headers=csrf_hdr, json={
+            "name": "OpenGym",
+            "domain": "workout",
+            "tables": {
+                "session": {
+                    "description": "每次健身训练记录",
+                    "search_aliases": ["训练"],
+                    "data_schema": {
+                        "type": "object",
+                        "required": ["title", "minutes"],
+                        "properties": {
+                            "title": {"type": "string"},
+                            "minutes": {"type": "integer", "minimum": 1},
+                        },
+                    },
+                },
+            },
+        }).raise_for_status()
+        admin_cli.put("/v1/apps/wallet/installation", headers=csrf_hdr, json={
+            "name": "Wallet",
+            "domain": "ledger",
+            "tables": {
+                "expense": {
+                    "description": "日常支出记录",
+                    "data_schema": {
+                        "type": "object",
+                        "required": ["amount"],
+                        "properties": {"amount": {"type": "integer"}},
+                    },
+                },
+            },
+        }).raise_for_status()
+        admin_cli.put("/v1/apps/journal/installation", headers=csrf_hdr, json={
+            "name": "Journal",
+            "domain": "diary",
+            "tables": {
+                "entry": {
+                    "data_schema": {
+                        "type": "object",
+                        "properties": {"text": {"type": "string"}},
+                    },
+                },
+            },
+        }).raise_for_status()
+
+        # Seed existing L1 ledger record, L0 workout record, and L1 diary record
+        admin_cli.post("/v1/records", headers=csrf_hdr, json={
+            "entity_id": "exp_01", "domain": "ledger", "kind": "expense", "privacy_level": 1,
+            "summary": "午餐 40 元", "data": {"amount": 40},
+        }).raise_for_status()
+        admin_cli.post("/v1/records", headers=csrf_hdr, json={
+            "entity_id": "wk_l0", "domain": "workout", "kind": "session", "privacy_level": 0,
+            "summary": "绝密体能测试", "data": {"title": "绝密", "minutes": 30},
+        }).raise_for_status()
+
+        # Create MCP client: readable=[workout, ledger], writable=[workout] (plus own space)
+        r_mcp = admin_cli.post("/v1/apps", headers=csrf_hdr, json={
+            "app_id": "coach-mcp",
+            "name": "健身教练 MCP",
+            "client_kind": "mcp",
+            "allowed_domains": ["ledger"],  # workout auto-unioned into readable because it's writable!
+            "writable_domains": ["workout"],
+            "max_privacy_level": 1,
+            "can_write": True,
+            "issue_service_token": True,
+        })
+        assert r_mcp.status_code == 201, r_mcp.text
+        assert r_mcp.json()["app"]["allowed_domains"] == ["ledger", "workout"]
+        assert r_mcp.json()["app"]["writable_domains"] == ["workout"]
+        token = r_mcp.json()["api_token"]
+        mcp_cli = TestClient(app)
+
+        # 1. tools/list exposes `domain` enum on `add` with [coach-mcp, workout]
+        tool_defs = _mcp_call(mcp_cli, token, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).json()["result"]["tools"]
+        add_def = next(t for t in tool_defs if t["name"] == "add")
+        assert add_def["inputSchema"]["properties"]["domain"]["enum"] == ["coach-mcp", "workout"]
+
+        # 2. list_schemas returns workout (writable=True) and ledger (writable=False), never diary
+        sch = _mcp_call(mcp_cli, token, {
+            "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": {"name": "list_schemas", "arguments": {}},
+        }).json()["result"]["structuredContent"]
+        by_tid = {f"{t['domain']}/{t['kind']}": t for t in sch["tables"]}
+        assert set(by_tid) == {"workout/session", "ledger/expense"}
+        assert by_tid["workout/session"]["writable"] is True
+        assert by_tid["workout/session"]["description"] == "每次健身训练记录"
+        assert by_tid["ledger/expense"]["writable"] is False
+        assert sch["writable_domains"] == ["coach-mcp", "workout"]
+
+        # Requesting unauthorized diary schema is denied
+        sch_denied = _mcp_call(mcp_cli, token, {
+            "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+            "params": {"name": "list_schemas", "arguments": {"domains": ["diary"]}},
+        }).json()["result"]
+        assert sch_denied["isError"] is True and "Permission denied" in sch_denied["content"][0]["text"]
+
+        # 3. add into workout/session enforces JSON Schema (missing required field -> clear error)
+        bad_add = _mcp_call(mcp_cli, token, {
+            "jsonrpc": "2.0", "id": 4, "method": "tools/call",
+            "params": {"name": "add", "arguments": {
+                "domain": "workout", "kind": "session", "content": "缺字段训练", "data": {"title": "推日"},
+            }},
+        }).json()["result"]
+        assert bad_add["isError"] is True and "Schema validation failed" in bad_add["content"][0]["text"]
+
+        # 4. Valid add into workout/session succeeds and persists to Vault/index
+        ok_add = _mcp_call(mcp_cli, token, {
+            "jsonrpc": "2.0", "id": 5, "method": "tools/call",
+            "params": {"name": "add", "arguments": {
+                "domain": "workout", "kind": "session", "entity_id": "wk_ai_01",
+                "content": "推日 · 胸肩三头", "data": {"title": "推日", "minutes": 50},
+            }},
+        }).json()["result"]["structuredContent"]
+        assert ok_add["status"] == "committed" and ok_add["domain"] == "workout" and ok_add["entity_id"] == "wk_ai_01"
+
+        # 5. add / update / delete on read-only ledger or L0 workout record are strictly denied
+        for call_id, tool, args in (
+            (6, "add", {"domain": "ledger", "kind": "expense", "content": "乱写账本", "data": {"amount": 10}}),
+            (7, "update", {"entity_id": "exp_01", "content": "篡改账本"}),
+            (8, "delete", {"entity_id": "exp_01"}),
+            (9, "update", {"entity_id": "wk_l0", "content": "篡改 L0"}),
+        ):
+            res = _mcp_call(mcp_cli, token, {
+                "jsonrpc": "2.0", "id": call_id, "method": "tools/call",
+                "params": {"name": tool, "arguments": args},
+            }).json()["result"]
+            assert res["isError"] is True
+
+        # 6. update workout/session record creates revision 2, enforces optimistic lock, and merges payload
+        upd = _mcp_call(mcp_cli, token, {
+            "jsonrpc": "2.0", "id": 10, "method": "tools/call",
+            "params": {"name": "update", "arguments": {
+                "entity_id": "wk_ai_01", "content": "推日 · 加练三头", "data": {"minutes": 65}, "expected_revision": 1,
+            }},
+        }).json()["result"]["structuredContent"]
+        assert upd["status"] == "updated" and upd["revision"] == 2
+        stale = _mcp_call(mcp_cli, token, {
+            "jsonrpc": "2.0", "id": 11, "method": "tools/call",
+            "params": {"name": "update", "arguments": {"entity_id": "wk_ai_01", "expected_revision": 1}},
+        }).json()["result"]
+        assert stale["isError"] is True and "Revision conflict" in stale["content"][0]["text"]
+
+        # 7. delete workout/session record creates tombstone revision 3
+        dlt = _mcp_call(mcp_cli, token, {
+            "jsonrpc": "2.0", "id": 12, "method": "tools/call",
+            "params": {"name": "delete", "arguments": {"entity_id": "wk_ai_01", "expected_revision": 2}},
+        }).json()["result"]["structuredContent"]
+        assert dlt["status"] == "deleted" and dlt["revision"] == 3
+        active_wk = admin_cli.get("/v1/records?domain=workout", headers=csrf_hdr).json()["records"]
+        assert "wk_ai_01" not in {r["entity_id"] for r in active_wk}
+
+        # 8. Live PATCH revoking workout write permission immediately blocks subsequent writes
+        admin_cli.patch("/v1/apps/coach-mcp", headers=csrf_hdr, json={
+            "writable_domains": [],
+        }).raise_for_status()
+        denied_after = _mcp_call(mcp_cli, token, {
+            "jsonrpc": "2.0", "id": 13, "method": "tools/call",
+            "params": {"name": "add", "arguments": {
+                "domain": "workout", "kind": "session", "content": "撤权后写入", "data": {"title": "拉日", "minutes": 40},
+            }},
+        }).json()["result"]
+        assert denied_after["isError"] is True and "Permission denied" in denied_after["content"][0]["text"]
+

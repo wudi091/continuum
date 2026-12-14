@@ -21,13 +21,20 @@ from filelock import Timeout
 from starlette.concurrency import run_in_threadpool
 
 from continuum.domain.models import AppClientRecord, EventRecord, PrivacyLevel
+from continuum.domain.table_schema import InvalidRecord, RecordConflict
 from continuum.mcp_server.gateway import ContinuumMCPGateway
 from continuum.retrieval.structured_runtime import StructuredPlanner
 
 
 SUPPORTED_MCP_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 DEFAULT_MCP_VERSION = "2025-03-26"
-_TOOL_SCOPES = {"search": "search", "add": "records:write"}
+_TOOL_SCOPES = {
+    "search": "search",
+    "list_schemas": "search",
+    "add": "records:write",
+    "update": "records:write",
+    "delete": "records:write",
+}
 
 
 def _jsonrpc_result(req_id: Any, result: dict[str, Any]) -> dict[str, Any]:
@@ -129,14 +136,16 @@ def register_mcp_routes(
             dom_desc = (
                 "all domains"
                 if client.allowed_domains is None
-                else ", ".join(client.allowed_domains) or "(none)"
+                else ", ".join(ContinuumMCPGateway.readable_domains_for_app(client) or []) or "(none)"
             )
+            write_domains = ContinuumMCPGateway.writable_domains_for_app(client)
+            write_desc = ", ".join(write_domains) if write_domains else "(read-only)"
             mode_desc = "read/write" if client.can_write else "read-only"
             exposed_names = [t["name"] for t in _exposed_tools(client, oauth_scopes)]
             tools_desc = ", ".join(exposed_names) if exposed_names else "(none)"
             instructions = (
                 f"Connected to Continuum Unified Personal Backend as MCP client '{client.app_id}' "
-                f"({mode_desc}, search domains: {dom_desc}, dedicated write space: '{client.app_id}', "
+                f"({mode_desc}, readable domains: {dom_desc}, writable domains: {write_desc}, "
                 f"privacy floor: L{int(client.max_privacy_level)}, exposed tools: {tools_desc})."
             )
             state.auth.store.record_auth_event(
@@ -149,6 +158,7 @@ def register_mcp_routes(
                     "protocol_version": chosen_ver,
                     "client_info": params.get("clientInfo") or {},
                     "can_write": client.can_write,
+                    "writable_domains": write_domains,
                     "privacy_floor": int(client.max_privacy_level),
                 },
             )
@@ -223,6 +233,22 @@ def register_mcp_routes(
                         "isError": True,
                     },
                 )
+            except InvalidRecord as exc:
+                return _jsonrpc_result(
+                    req_id,
+                    {
+                        "content": [{"type": "text", "text": f"Schema validation failed: {exc}"}],
+                        "isError": True,
+                    },
+                )
+            except RecordConflict as exc:
+                return _jsonrpc_result(
+                    req_id,
+                    {
+                        "content": [{"type": "text", "text": f"Record conflict: {exc}"}],
+                        "isError": True,
+                    },
+                )
             except (ValueError, TypeError) as exc:
                 return _jsonrpc_result(
                     req_id,
@@ -243,18 +269,27 @@ def register_mcp_routes(
                 detail=_summarize_tool_result(tool_name, result),
             )
 
-            # Broadcast live SSE record updates & wake background embedding worker on MCP `add`
+            # Broadcast live SSE record updates & wake background embedding worker on MCP writes
             committed_id: str | None = None
+            sse_action: str | None = None
             if tool_name == "add" and result.get("status") == "committed":
                 committed_id = str(result.get("event_id") or "")
+                sse_action = "created"
                 state.notify_embedding_worker()
+            elif tool_name == "update" and result.get("status") == "updated":
+                committed_id = str(result.get("event_id") or "")
+                sse_action = "updated"
+                state.notify_embedding_worker()
+            elif tool_name == "delete" and result.get("status") == "deleted":
+                committed_id = str(result.get("tombstone_event_id") or "")
+                sse_action = "deleted"
 
-            if committed_id:
+            if committed_id and sse_action:
                 ver = int(result.get("archive_version") or state.index.get_active_version())
                 ev = state.index.get_event(committed_id, archive_version=ver, max_privacy_level=PrivacyLevel.L0_LOCAL_ONLY)
                 if ev is not None:
                     state.realtime.publish_record(
-                        action="created",
+                        action=sse_action,
                         event=ev,
                         archive_version=ver,
                         serialize_for_app=serialize_record,
