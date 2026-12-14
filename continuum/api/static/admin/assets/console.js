@@ -1626,12 +1626,13 @@ function buildDomainScopeSelector(initialDomains, onChange) {
   };
 }
 
-function buildWritableDomainSelector(initialWritable, { getCanWrite, onChange, disabled = false }) {
+function buildWritableDomainSelector(initialWritable, { getCanWrite, getClientId, onChange, disabled = false }) {
   const wrap = el("div", "", "field-group-block");
   wrap.append(el("div", "指定允许写入（新增/修改/删除）的 App 数据空间（不勾选则仅可写入自身独立空间）", "field-group-label"));
 
   const initList = Array.isArray(initialWritable) ? initialWritable : [];
-  const known = [...new Set([...domainNames(), ...initList])].sort();
+  const selfId = typeof getClientId === "function" ? String(getClientId() || "").trim() : "";
+  const known = [...new Set([...domainNames(), ...initList])].filter((d) => d && d !== selfId).sort();
   const selectedSet = new Set(initList);
 
   const grid = el("div", "", "domain-check-grid");
@@ -2635,6 +2636,7 @@ function inspectMcpClient(initialClient) {
       }
       writableSelector = buildWritableDomainSelector(cli.writable_domains ?? [], {
         getCanWrite: () => writeCb.checked,
+        getClientId: () => cli.app_id,
         onChange: syncTools,
         disabled: Boolean(cli.revoked_at),
       });
