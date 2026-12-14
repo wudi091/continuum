@@ -1455,9 +1455,12 @@ function mcpEffectiveExposedTools(client) {
 }
 
 function buildToolExposureSelector(initialAllowedTools, { getDomains, getCanWrite, getClientId, disabled = false }) {
-  const sec = el("div", "", "field-group-block");
+  const details = el("details", "", "mcp-advanced-tools");
+  const summary = el("summary", "高级：工具权限");
+  const body = el("div", "", "mcp-advanced-tools-body");
   const head = el("div", "", "field-group-head");
-  const titleEl = el("div", "", "field-group-label");
+  const warnEl = el("p", "", "perm-hint-warn");
+  warnEl.hidden = true;
   const presetBtns = el("div", "", "inline-action-btns");
 
   const grid = el("div", "", "tool-toggle-grid");
@@ -1467,6 +1470,7 @@ function buildToolExposureSelector(initialAllowedTools, { getDomains, getCanWrit
       : MCP_TOOL_CATALOG.map((t) => t.name),
   );
   const rows = [];
+  let prevCanWrite = Boolean(getCanWrite());
 
   for (const spec of MCP_TOOL_CATALOG) {
     const item = el("label", "", "tool-toggle-item");
@@ -1491,9 +1495,20 @@ function buildToolExposureSelector(initialAllowedTools, { getDomains, getCanWrit
 
   function sync() {
     const canWrite = Boolean(getCanWrite());
-    const cid = typeof getClientId === "function" ? String(getClientId() || "").trim() : "";
+    // When write transitions from false -> true and no write tool was previously selected, enable write tools automatically
+    if (canWrite && !prevCanWrite) {
+      const hasAnyWrite = MCP_TOOL_CATALOG.some((t) => t.requiresWrite && selectedSet.has(t.name));
+      if (!hasAnyWrite) {
+        for (const t of MCP_TOOL_CATALOG) {
+          if (t.requiresWrite) selectedSet.add(t.name);
+        }
+      }
+    }
+    prevCanWrite = canWrite;
+
     let eligibleCount = 0;
     let exposedCount = 0;
+    let writeExposed = 0;
 
     for (const { spec, item, cb, descEl } of rows) {
       const blockedWrite = spec.requiresWrite && !canWrite;
@@ -1502,17 +1517,22 @@ function buildToolExposureSelector(initialAllowedTools, { getDomains, getCanWrit
       if (!unavailable) eligibleCount++;
       cb.disabled = disabled || unavailable;
       cb.checked = !unavailable && selectedSet.has(spec.name);
-      if (cb.checked) exposedCount++;
+      if (cb.checked) {
+        exposedCount++;
+        if (spec.requiresWrite) writeExposed++;
+      }
 
       item.classList.toggle("is-unavailable", unavailable);
       item.classList.toggle("is-selected", cb.checked);
-      if (blockedWrite) {
-        descEl.textContent = "需开启写入";
-      } else {
-        descEl.textContent = spec.desc;
-      }
+      descEl.textContent = blockedWrite ? "需开启读写" : spec.desc;
     }
-    titleEl.textContent = "工具权限（" + exposedCount + "/" + eligibleCount + "）";
+    summary.textContent = "高级：工具权限（" + exposedCount + "/" + eligibleCount + "）";
+    if (canWrite && writeExposed === 0) {
+      warnEl.textContent = "已关闭全部写入工具，AI 当前无法执行写入";
+      warnEl.hidden = false;
+    } else {
+      warnEl.hidden = true;
+    }
   }
 
   if (!disabled) {
@@ -1528,12 +1548,13 @@ function buildToolExposureSelector(initialAllowedTools, { getDomains, getCanWrit
     );
   }
 
-  head.append(titleEl, presetBtns);
-  sec.append(head, grid);
+  head.append(el("span", "按需微调暴露给 AI 的 MCP 工具", "help-block"), presetBtns);
+  body.append(head, grid, warnEl);
+  details.append(summary, body);
   sync();
 
   return {
-    node: sec,
+    node: details,
     sync,
     readTools() {
       const eligible = mcpEligibleTools(getDomains(), getCanWrite());
@@ -1558,124 +1579,235 @@ function buildSelectChevron() {
   return chev;
 }
 
-function buildDomainScopeSelector(initialDomains, onChange) {
+function buildMcpPermissionMatrix({
+  initialAllowed,
+  initialWritable,
+  initialCanWrite,
+  getPrivacyLevel,
+  getClientId,
+  onChange,
+  disabled = false,
+}) {
   const wrap = el("div", "", "field-group-block");
+  const head = el("div", "", "field-group-head");
+  head.append(el("div", "App 空间权限", "field-group-label"));
+
+  const addSpaceBtn = btn("+ 添加空间", "btn xs secondary", () => {
+    addRow.hidden = !addRow.hidden;
+    if (!addRow.hidden) addInput.focus();
+  });
+  if (!disabled) head.append(addSpaceBtn);
+
   const allSwitch = el("div", "", "form-switch");
   const allCb = el("input");
   allCb.type = "checkbox";
-  allCb.id = "mcp-all-domains-" + Math.random().toString(36).slice(2, 7);
-  allCb.checked = initialDomains === null;
-  const allLbl = el("label", "全部空间可读");
+  allCb.id = "mcp-all-ro-" + Math.random().toString(36).slice(2, 7);
+  allCb.checked = initialAllowed === null;
+  allCb.disabled = disabled;
+  const allLbl = el("label", "全部空间默认只读（含未来新建空间）");
   allLbl.htmlFor = allCb.id;
   allSwitch.append(allCb, allLbl);
 
-  const known = [...new Set([...domainNames(), ...(Array.isArray(initialDomains) ? initialDomains : [])])].sort();
-  const selectedSet = new Set(Array.isArray(initialDomains) ? initialDomains : []);
+  const mcpIds = new Set(mcpClients().map((c) => c.app_id));
+  const selfIdInit = typeof getClientId === "function" ? String(getClientId() || "").trim() : "";
+  const allowedInit = Array.isArray(initialAllowed) ? initialAllowed : [];
+  const writableInit = Array.isArray(initialWritable) ? initialWritable : [];
+  const baseDomains = domainNames().filter((d) => !mcpIds.has(d));
+  const knownList = [...new Set([...baseDomains, ...allowedInit, ...writableInit])]
+    .filter((d) => d && d !== selfIdInit)
+    .sort();
 
-  const scopedBox = el("div", "", "field-group-block");
-  scopedBox.append(el("div", "可读空间", "field-group-label"));
+  const modes = new Map();
+  for (const dom of knownList) {
+    if (initialCanWrite && writableInit.includes(dom)) modes.set(dom, "write");
+    else if (initialAllowed === null || allowedInit.includes(dom)) modes.set(dom, "read");
+    else modes.set(dom, "none");
+  }
 
-  const grid = el("div", "", "domain-check-grid");
-  const checkboxes = [];
-  for (const dom of known) {
-    const chip = el("label", "", "domain-check-chip" + (selectedSet.has(dom) ? " is-selected" : ""));
-    const cb = el("input");
-    cb.type = "checkbox";
-    cb.value = dom;
-    cb.checked = selectedSet.has(dom);
-    cb.addEventListener("change", () => {
-      chip.classList.toggle("is-selected", cb.checked);
+  let ownSpaceChecked = Boolean(initialCanWrite);
+
+  const listEl = el("div", "", "app-perm-list");
+  const rowRefs = new Map();
+
+  function renderRow(dom) {
+    const row = el("div", "", "app-perm-row");
+    const nameEl = el("span", dom, "app-perm-name");
+    const seg = el("div", "", "perm-seg");
+    const btns = {};
+    for (const [mode, label] of [["none", "不访问"], ["read", "只读"], ["write", "读写"]]) {
+      const b = el("button", label, "perm-seg-btn");
+      b.type = "button";
+      b.dataset.mode = mode;
+      b.addEventListener("click", () => {
+        if (b.disabled) return;
+        modes.set(dom, mode);
+        sync();
+        if (onChange) onChange();
+      });
+      seg.append(b);
+      btns[mode] = b;
+    }
+    row.append(nameEl, seg);
+    listEl.append(row);
+    rowRefs.set(dom, { row, btns });
+  }
+
+  const emptyEl = el("div", "暂无已安装 App，可点右上角「+ 添加空间」", "help-block");
+  emptyEl.style.padding = "10px 12px";
+
+  function rebuildList() {
+    listEl.replaceChildren();
+    rowRefs.clear();
+    const selfId = typeof getClientId === "function" ? String(getClientId() || "").trim() : "";
+    const doms = [...modes.keys()].filter((d) => d !== selfId).sort();
+    if (!doms.length) {
+      listEl.append(emptyEl);
+    } else {
+      for (const dom of doms) renderRow(dom);
+    }
+  }
+
+  const addRow = el("div", "", "add-custom-space-row");
+  addRow.hidden = true;
+  const addInput = el("input", "", "mono");
+  addInput.placeholder = "输入空间名，例如：notes";
+  addInput.spellcheck = false;
+  addInput.disabled = disabled;
+  const confirmAdd = btn("添加", "btn xs secondary", () => {
+    const val = addInput.value.trim();
+    const selfId = typeof getClientId === "function" ? String(getClientId() || "").trim() : "";
+    if (!val || val === selfId) return;
+    if (!modes.has(val)) {
+      modes.set(val, "read");
+      rebuildList();
+      sync();
       if (onChange) onChange();
-    });
-    chip.append(cb, el("span", dom));
-    grid.append(chip);
-    checkboxes.push(cb);
-  }
-  if (!known.length) {
-    grid.append(el("span", "当前尚无已安装的数据空间，可在下方手动输入空间名称。", "help-block"));
-  }
+    }
+    addInput.value = "";
+    addRow.hidden = true;
+  });
+  addInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      confirmAdd.click();
+    }
+  });
+  addRow.append(addInput, confirmAdd);
 
-  const customField = el("div", "", "form-field");
-  const customIn = el("input", "", "mono");
-  customIn.placeholder = "其他可读空间（可选，逗号分隔）";
-  customIn.spellcheck = false;
-  customIn.addEventListener("input", () => { if (onChange) onChange(); });
-  customField.append(customIn);
+  const ownSwitch = el("div", "", "form-switch");
+  const ownCb = el("input");
+  ownCb.type = "checkbox";
+  ownCb.id = "mcp-own-write-" + Math.random().toString(36).slice(2, 7);
+  ownCb.checked = ownSpaceChecked;
+  ownCb.disabled = disabled;
+  const ownLbl = el("label", "允许写入自身独立记忆空间");
+  ownLbl.htmlFor = ownCb.id;
+  ownSwitch.append(ownCb, ownLbl);
 
-  scopedBox.append(grid, customField);
+  const l2Hint = el("p", "L2 仅聚合模式下不可开启写入", "perm-hint-warn");
+  l2Hint.hidden = true;
 
-  function syncVisibility() {
-    scopedBox.hidden = allCb.checked;
+  ownCb.addEventListener("change", () => {
+    ownSpaceChecked = ownCb.checked;
+    sync();
     if (onChange) onChange();
-  }
-  allCb.addEventListener("change", syncVisibility);
-  syncVisibility();
+  });
 
-  wrap.append(allSwitch, scopedBox);
-  return {
-    node: wrap,
-    readDomains() {
-      if (allCb.checked) return null;
-      const picked = checkboxes.filter((c) => c.checked).map((c) => c.value);
-      const extra = customIn.value.split(",").map((s) => s.trim()).filter(Boolean);
-      return [...new Set([...picked, ...extra])].sort();
-    },
-  };
-}
+  allCb.addEventListener("change", () => {
+    if (allCb.checked) {
+      for (const [dom, m] of modes.entries()) {
+        if (m === "none") modes.set(dom, "read");
+      }
+    }
+    sync();
+    if (onChange) onChange();
+  });
 
-function buildWritableDomainSelector(initialWritable, { getCanWrite, getClientId, onChange, disabled = false }) {
-  const wrap = el("div", "", "field-group-block");
-  wrap.append(el("div", "可写 App（默认仅写自身空间）", "field-group-label"));
-
-  const initList = Array.isArray(initialWritable) ? initialWritable : [];
-  const selfId = typeof getClientId === "function" ? String(getClientId() || "").trim() : "";
-  const known = [...new Set([...domainNames(), ...initList])].filter((d) => d && d !== selfId).sort();
-  const selectedSet = new Set(initList);
-
-  const grid = el("div", "", "domain-check-grid");
-  const checkboxes = [];
-  for (const dom of known) {
-    const chip = el("label", "", "domain-check-chip" + (selectedSet.has(dom) ? " is-selected" : ""));
-    const cb = el("input");
-    cb.type = "checkbox";
-    cb.value = dom;
-    cb.checked = selectedSet.has(dom);
-    cb.disabled = disabled;
-    cb.addEventListener("change", () => {
-      chip.classList.toggle("is-selected", cb.checked);
-      if (onChange) onChange();
-    });
-    chip.append(cb, el("span", dom));
-    grid.append(chip);
-    checkboxes.push(cb);
-  }
-  if (!known.length) {
-    grid.append(el("span", "暂无已安装 App", "help-block"));
+  function isL2() {
+    return typeof getPrivacyLevel === "function" && Number(getPrivacyLevel()) >= 2;
   }
 
-  const customField = el("div", "", "form-field");
-  const customIn = el("input", "", "mono");
-  customIn.placeholder = "其他可写空间（可选，逗号分隔）";
-  customIn.spellcheck = false;
-  customIn.disabled = disabled;
-  customIn.addEventListener("input", () => { if (onChange) onChange(); });
-  customField.append(customIn);
-
-  wrap.append(grid, customField);
+  function hasAppWrite() {
+    if (isL2()) return false;
+    const selfId = typeof getClientId === "function" ? String(getClientId() || "").trim() : "";
+    for (const [dom, m] of modes.entries()) {
+      if (dom !== selfId && m === "write") return true;
+    }
+    return false;
+  }
 
   function sync() {
-    wrap.hidden = !Boolean(getCanWrite());
+    const l2 = isL2();
+    const selfId = typeof getClientId === "function" ? String(getClientId() || "").trim() : "";
+    // Remove selfId row if user typed an existing domain name into client ID
+    if (selfId && rowRefs.has(selfId)) rebuildList();
+
+    for (const [dom, { btns }] of rowRefs.entries()) {
+      let cur = modes.get(dom) || "none";
+      if (l2 && cur === "write") {
+        cur = "read";
+        modes.set(dom, cur);
+      }
+      if (allCb.checked && cur === "none") {
+        cur = "read";
+        modes.set(dom, cur);
+      }
+      btns.none.disabled = disabled || allCb.checked;
+      btns.read.disabled = disabled;
+      btns.write.disabled = disabled || l2;
+      for (const m of ["none", "read", "write"]) {
+        btns[m].classList.toggle("is-active", cur === m);
+      }
+    }
+
+    const appWriting = hasAppWrite();
+    l2Hint.hidden = !l2;
+    if (l2) {
+      ownCb.checked = false;
+      ownCb.disabled = true;
+      ownLbl.textContent = "允许写入自身独立记忆空间";
+    } else if (appWriting) {
+      ownCb.checked = true;
+      ownCb.disabled = true;
+      ownLbl.textContent = selfId
+        ? "自身独立记忆空间（" + selfId + "）已随读写权限自动开启"
+        : "自身独立记忆空间已随读写权限自动开启";
+    } else {
+      ownCb.checked = ownSpaceChecked;
+      ownCb.disabled = disabled;
+      ownLbl.textContent = selfId
+        ? "允许写入自身独立记忆空间（" + selfId + "）"
+        : "允许写入自身独立记忆空间";
+    }
   }
+
+  rebuildList();
   sync();
+  wrap.append(head, allSwitch, listEl, addRow, ownSwitch, l2Hint);
 
   return {
     node: wrap,
     sync,
-    readWritableDomains() {
-      if (!getCanWrite()) return [];
-      const picked = checkboxes.filter((c) => c.checked).map((c) => c.value);
-      const extra = customIn.value.split(",").map((s) => s.trim()).filter(Boolean);
-      return [...new Set([...picked, ...extra])].sort();
+    readState() {
+      const l2 = isL2();
+      const selfId = typeof getClientId === "function" ? String(getClientId() || "").trim() : "";
+      const readable = [];
+      const writable = [];
+      for (const [dom, m] of modes.entries()) {
+        if (dom === selfId) continue;
+        if (m === "read") readable.push(dom);
+        else if (m === "write") {
+          readable.push(dom);
+          if (!l2) writable.push(dom);
+        }
+      }
+      const allowed_domains = allCb.checked ? null : readable.sort();
+      const can_write = !l2 && (writable.length > 0 || ownSpaceChecked);
+      return {
+        allowed_domains,
+        writable_domains: can_write ? writable.sort() : [],
+        can_write,
+      };
     },
   };
 }
@@ -2411,41 +2543,33 @@ function openNewMcpClientDialog() {
   ttlField.append(ttlWrap);
   privRow.append(privField, ttlField);
 
-  const writeSwitch = el("div", "", "form-switch");
-  const writeCb = el("input");
-  writeCb.type = "checkbox";
-  writeCb.id = "new-mcp-can-write";
-  writeCb.checked = false; // Default read-only for AI agents!
-  const writeLbl = el("label", "允许写入");
-  writeLbl.htmlFor = "new-mcp-can-write";
-  writeSwitch.append(writeCb, writeLbl);
-
-  let domainSelector;
-  let writableSelector;
+  let permMatrix;
   let toolSelector;
-  function syncTools() {
-    if (writableSelector) writableSelector.sync();
+  function syncAll() {
+    if (permMatrix) permMatrix.sync();
     if (toolSelector) toolSelector.sync();
   }
 
-  const defaultDomains = domainNames();
-  domainSelector = buildDomainScopeSelector(defaultDomains.length ? defaultDomains : null, syncTools);
-  writableSelector = buildWritableDomainSelector([], {
-    getCanWrite: () => writeCb.checked,
-    onChange: syncTools,
+  permMatrix = buildMcpPermissionMatrix({
+    initialAllowed: [],
+    initialWritable: [],
+    initialCanWrite: false,
+    getPrivacyLevel: () => Number(privSel.value),
+    getClientId: () => idIn.value.trim(),
+    onChange: syncAll,
   });
   toolSelector = buildToolExposureSelector(null, {
-    getDomains: () => domainSelector.readDomains(),
-    getCanWrite: () => writeCb.checked,
+    getDomains: () => permMatrix.readState().allowed_domains,
+    getCanWrite: () => permMatrix.readState().can_write,
     getClientId: () => idIn.value.trim(),
   });
-  writeCb.addEventListener("change", syncTools);
-  idIn.addEventListener("input", syncTools);
+  privSel.addEventListener("change", syncAll);
+  idIn.addEventListener("input", syncAll);
 
   const err = el("p", "", "form-error");
   err.setAttribute("role", "alert");
 
-  form.append(idRow, domainSelector.node, privRow, writeSwitch, writableSelector.node, toolSelector.node, err);
+  form.append(idRow, privRow, permMatrix.node, toolSelector.node, err);
 
   const cancelBtn = btn("取消", "btn btn-transparent", () => { if (!dialogBusy) closeDialog(); });
   const submitBtn = el("button", "创建并签发令牌", "btn btn-expanded");
@@ -2455,9 +2579,9 @@ function openNewMcpClientDialog() {
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     dialogAction(submitBtn, err, async () => {
-      const domains = domainSelector.readDomains();
-      if (Array.isArray(domains) && !domains.length && !writeCb.checked) {
-        throw new Error("只读客户端请至少勾选一个检索空间，或开启「允许访问全部数据空间」。");
+      const perm = permMatrix.readState();
+      if (Array.isArray(perm.allowed_domains) && !perm.allowed_domains.length && !perm.can_write) {
+        throw new Error("请至少为一个 App 分配权限，或开启「全部空间默认只读」/「允许写入自身独立记忆空间」。");
       }
       const res = await api("apps", {
         method: "POST",
@@ -2465,11 +2589,11 @@ function openNewMcpClientDialog() {
           app_id: idIn.value.trim(),
           name: nameIn.value.trim(),
           client_kind: "mcp",
-          allowed_domains: domains,
-          writable_domains: writeCb.checked ? writableSelector.readWritableDomains() : [],
+          allowed_domains: perm.allowed_domains,
+          writable_domains: perm.writable_domains,
           allowed_mcp_tools: toolSelector.readTools(),
           max_privacy_level: Number(privSel.value),
-          can_write: writeCb.checked,
+          can_write: perm.can_write,
           redirect_uris: [],
           issue_service_token: true,
           service_token_ttl_days: Number(ttlSel.value),
@@ -2580,64 +2704,52 @@ function inspectMcpClient(initialClient) {
       privWrap.append(privSel, buildSelectChevron());
       privField.append(privWrap);
 
-      const writeSwitch = el("div", "", "form-switch");
-      const writeCb = el("input");
-      writeCb.type = "checkbox";
-      writeCb.id = "edit-mcp-can-write";
-      writeCb.checked = Boolean(cli.can_write);
-      writeCb.disabled = Boolean(cli.revoked_at);
-      const writeLbl = el("label", "允许写入");
-      writeLbl.htmlFor = "edit-mcp-can-write";
-      writeSwitch.append(writeCb, writeLbl);
-
-      let domainSelector;
-      let writableSelector;
+      let permMatrix;
       let toolSelector;
-      function syncTools() {
-        if (writableSelector) writableSelector.sync();
+      function syncAll() {
+        if (permMatrix) permMatrix.sync();
         if (toolSelector) toolSelector.sync();
       }
 
-      domainSelector = buildDomainScopeSelector(cli.allowed_domains, syncTools);
-      if (cli.revoked_at) {
-        for (const inp of domainSelector.node.querySelectorAll("input")) inp.disabled = true;
-      }
-      writableSelector = buildWritableDomainSelector(cli.writable_domains ?? [], {
-        getCanWrite: () => writeCb.checked,
+      permMatrix = buildMcpPermissionMatrix({
+        initialAllowed: cli.allowed_domains,
+        initialWritable: cli.writable_domains ?? [],
+        initialCanWrite: Boolean(cli.can_write),
+        getPrivacyLevel: () => Number(privSel.value),
         getClientId: () => cli.app_id,
-        onChange: syncTools,
+        onChange: syncAll,
         disabled: Boolean(cli.revoked_at),
       });
       toolSelector = buildToolExposureSelector(cli.allowed_mcp_tools ?? null, {
-        getDomains: () => domainSelector.readDomains(),
-        getCanWrite: () => writeCb.checked,
+        getDomains: () => permMatrix.readState().allowed_domains,
+        getCanWrite: () => permMatrix.readState().can_write,
         getClientId: () => cli.app_id,
         disabled: Boolean(cli.revoked_at),
       });
-      writeCb.addEventListener("change", syncTools);
+      privSel.addEventListener("change", syncAll);
 
       const err = el("p", "", "form-error");
       err.setAttribute("role", "alert");
 
-      form.append(buildDetailsGrid(metaRows), nameField, domainSelector.node, privField, writeSwitch, writableSelector.node, toolSelector.node, err);
+      form.append(buildDetailsGrid(metaRows), nameField, privField, permMatrix.node, toolSelector.node, err);
       form.addEventListener("submit", (e) => {
         e.preventDefault();
         if (cli.revoked_at) return;
         const saveBtn = $("dialog-footer").querySelector("[type=submit]");
         dialogAction(saveBtn, err, async () => {
-          const domains = domainSelector.readDomains();
-          if (Array.isArray(domains) && !domains.length && !writeCb.checked) {
-            throw new Error("只读客户端请至少勾选一个检索空间，或开启「允许访问全部数据空间」。");
+          const perm = permMatrix.readState();
+          if (Array.isArray(perm.allowed_domains) && !perm.allowed_domains.length && !perm.can_write) {
+            throw new Error("请至少为一个 App 分配权限，或开启「全部空间默认只读」/「允许写入自身独立记忆空间」。");
           }
           const res = await api("apps/" + encodeURIComponent(cli.app_id), {
             method: "PATCH",
             body: JSON.stringify({
               name: nameIn.value.trim(),
-              allowed_domains: domains,
-              writable_domains: writeCb.checked ? writableSelector.readWritableDomains() : [],
+              allowed_domains: perm.allowed_domains,
+              writable_domains: perm.writable_domains,
               allowed_mcp_tools: toolSelector.readTools(),
               max_privacy_level: Number(privSel.value),
-              can_write: writeCb.checked,
+              can_write: perm.can_write,
             }),
           });
           cli = { ...cli, ...res.app };
