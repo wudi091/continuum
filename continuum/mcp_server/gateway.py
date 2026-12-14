@@ -13,7 +13,7 @@ from continuum.domain.models import (
     TimePrecision,
 )
 from continuum.index.sqlite_index import SQLiteReadIndex
-from continuum.domain.table_schema import EvidenceState
+from continuum.domain.table_schema import EvidenceState, RecordConflict
 from continuum.records import RecordWriter
 from continuum.retrieval.calendar import search_range, search_timezone
 from continuum.retrieval.intent_reader import SearchIntentReader
@@ -29,7 +29,7 @@ _SENSITIVE_PAYLOAD_KEYS = frozenset(
     {"raw_text", "secret", "password", "token", "api_key", "phone", "id_card", "address", "private_note"}
 )
 
-ALL_MCP_TOOL_NAMES: tuple[str, ...] = ("search", "add")
+ALL_MCP_TOOL_NAMES: tuple[str, ...] = ("search", "list_schemas", "add", "update", "delete")
 
 DEFAULT_CALLER_POLICIES: dict[str, PrivacyLevel] = {
     "local_trusted": PrivacyLevel.L0_LOCAL_ONLY,
@@ -102,6 +102,18 @@ class ContinuumMCPGateway:
             return PrivacyLevel(override)
         # Fail-closed default: unknown external callers can NEVER read L0 local-only data
         return self.caller_policies.get(caller, PrivacyLevel.L1_CONTROLLED)
+
+    @staticmethod
+    def readable_domains_for_app(app: AppClientRecord) -> list[str] | None:
+        if app.allowed_domains is None:
+            return None
+        return list(dict.fromkeys([*app.allowed_domains, *(app.writable_domains or []), app.app_id]))
+
+    @staticmethod
+    def writable_domains_for_app(app: AppClientRecord) -> list[str]:
+        if not app.can_write:
+            return []
+        return list(dict.fromkeys([app.app_id, *(app.writable_domains or [])]))
 
     @staticmethod
     def _resolve_domains(
@@ -359,7 +371,54 @@ class ContinuumMCPGateway:
             "results": items,
         }
 
-    # ---------------- Tool 2: add ----------------
+    # ---------------- Tool 2: list_schemas ----------------
+
+    def list_schemas(
+        self,
+        *,
+        caller: str,
+        domains: list[str] | None = None,
+        privacy_floor: PrivacyLevel | None = None,
+        allowed_domains: list[str] | None = None,
+        writable_domains: list[str] | None = None,
+    ) -> dict[str, Any]:
+        priv_floor = self.resolve_privacy_floor(caller, privacy_floor)
+        eff_domains = self._resolve_domains(domains, allowed_domains, caller=caller)
+        writable_set = set(writable_domains or [])
+        tables = self.index.list_table_schemas(eff_domains)
+        ver = self.index.get_active_version()
+        out_tables = [
+            {
+                "domain": t.domain,
+                "kind": t.kind,
+                "schema_version": t.schema_version,
+                "writable": t.domain in writable_set,
+                "description": t.definition.description,
+                "search_aliases": list(t.definition.search_aliases),
+                "search_role": t.definition.search_role.value if t.definition.search_role else None,
+                "data_schema": t.definition.data_schema,
+                "references": dict(t.definition.references),
+                "search_fields": {k: v.model_dump(mode="json") for k, v in t.definition.search_fields.items()},
+                "search_templates": {k: v.model_dump(mode="json") for k, v in t.definition.search_templates.items()},
+            }
+            for t in tables
+        ]
+        self.index.record_audit(
+            caller=caller,
+            tool_name="list_schemas",
+            archive_version=ver,
+            max_privacy_level=priv_floor,
+            returned_ids=[f"{t.domain}/{t.kind}" for t in tables],
+            redacted_count=0,
+        )
+        return {
+            "archive_version": ver,
+            "writable_domains": sorted(writable_set),
+            "count": len(out_tables),
+            "tables": out_tables,
+        }
+
+    # ---------------- Tool 3: add ----------------
 
     def add(
         self,
@@ -368,6 +427,8 @@ class ContinuumMCPGateway:
         content: str,
         domain: str | None = None,
         kind: str = "memory",
+        role: str = "fact",
+        entity_id: str | None = None,
         data: dict[str, Any] | None = None,
         tags: list[str] | None = None,
         event_time: str | None = None,
@@ -400,9 +461,14 @@ class ContinuumMCPGateway:
         if not eff_content:
             raise ValueError("content is required")
         eff_kind = (kind or "memory").strip() or "memory"
+        try:
+            eff_role = RecordRole((role or "fact").strip().lower())
+        except ValueError as exc:
+            raise ValueError(f"Invalid role '{role}': expected one of fact, entity, catalog") from exc
         if tags is not None and not isinstance(tags, list):
             raise ValueError("tags must be a list of strings")
         clean_tags = [str(t).strip() for t in (tags or []) if str(t).strip()]
+        clean_eid = entity_id.strip() if isinstance(entity_id, str) and entity_id.strip() else None
 
         source_id = caller if caller.startswith("mcp:") else f"mcp:{caller}"
         idem_clean = (idempotency_key or "").strip()
@@ -423,8 +489,12 @@ class ContinuumMCPGateway:
             if existing is None:
                 dt = _parse_dt(event_time, end_of_day=False) if event_time else datetime.now(timezone.utc)
                 eid = f"ev_agent_{uuid.uuid4().hex[:12]}"
+                stable_entity_id = clean_eid or eid
                 record = EventRecord(
                     event_id=eid,
+                    entity_id=stable_entity_id,
+                    revision=1,
+                    record_role=eff_role,
                     archive_version=1,
                     domain=eff_domain,
                     event_type=eff_kind,
@@ -440,8 +510,12 @@ class ContinuumMCPGateway:
                 )
                 ver = self._writer.commit(record, request_id=request_id, privacy_floor=priv_floor)
                 result_status = "committed"
+                rev = 1
             else:
                 eid, ver = existing
+                old_rec = self.index.get_event(eid, archive_version=ver, max_privacy_level=priv_floor)
+                stable_entity_id = (old_rec.entity_id or eid) if old_rec is not None else eid
+                rev = old_rec.revision if old_rec is not None else 1
                 result_status = "duplicate_ignored"
 
             self.index.enqueue_job(
@@ -460,8 +534,194 @@ class ContinuumMCPGateway:
             return {
                 "status": result_status,
                 "event_id": eid,
+                "entity_id": stable_entity_id,
+                "revision": rev,
                 "domain": eff_domain,
                 "kind": eff_kind,
+                "archive_version": ver,
+            }
+
+    # ---------------- Tool 4: update ----------------
+
+    def update(
+        self,
+        *,
+        caller: str,
+        entity_id: str,
+        content: str | None = None,
+        data: dict[str, Any] | None = None,
+        merge: bool = True,
+        unset_keys: list[str] | None = None,
+        tags: list[str] | None = None,
+        event_time: str | None = None,
+        privacy_level: PrivacyLevel | None = None,
+        expected_revision: int | None = None,
+        privacy_floor: PrivacyLevel | None = None,
+        allowed_domains: list[str] | None = None,
+        can_write: bool | None = None,
+    ) -> dict[str, Any]:
+        priv_floor = self.resolve_privacy_floor(caller, privacy_floor)
+        if can_write is False:
+            raise PermissionError(f"Caller '{caller}' has read-only access")
+        clean_eid = entity_id.strip()
+        if not clean_eid:
+            raise ValueError("entity_id is required")
+        if tags is not None and not isinstance(tags, list):
+            raise ValueError("tags must be a list of strings")
+        if unset_keys is not None and not isinstance(unset_keys, list):
+            raise ValueError("unset_keys must be a list of strings")
+
+        source_id = caller if caller.startswith("mcp:") else f"mcp:{caller}"
+        with self._writer.transaction():
+            existing = self.index.get_record_by_entity(clean_eid, max_privacy_level=priv_floor)
+            if existing is None:
+                raise ValueError(f"Active record not found: {clean_eid}")
+            if allowed_domains is not None and existing.domain not in allowed_domains:
+                raise PermissionError(
+                    f"Caller '{caller}' is not permitted to update records in domain '{existing.domain}'"
+                )
+            if expected_revision is not None and existing.revision != expected_revision:
+                raise RecordConflict(
+                    f"Revision conflict: expected {expected_revision}, current is {existing.revision}"
+                )
+            eff_priv = PrivacyLevel(privacy_level) if privacy_level is not None else existing.privacy_level
+            if eff_priv < priv_floor:
+                raise PermissionError(
+                    f"Caller '{caller}' has privacy floor L{int(priv_floor)} "
+                    f"and cannot set privacy level L{int(eff_priv)}"
+                )
+
+            if data is not None:
+                new_payload = {**existing.payload, **data} if merge else dict(data)
+            else:
+                new_payload = dict(existing.payload)
+            for key in (unset_keys or []):
+                new_payload.pop(str(key), None)
+
+            new_dt = _parse_dt(event_time, end_of_day=False) if event_time else existing.event_time_start
+            new_end = new_dt if event_time else existing.event_time_end
+            new_summary = content.strip() if content is not None else existing.text_summary
+            new_tags = [str(t).strip() for t in tags if str(t).strip()] if tags is not None else list(existing.tags)
+
+            stable_entity_id = existing.entity_id or existing.event_id
+            new_eid = f"ev_agent_{uuid.uuid4().hex[:12]}"
+            updated = EventRecord(
+                event_id=new_eid,
+                entity_id=stable_entity_id,
+                revision=existing.revision + 1,
+                schema_version=existing.schema_version,
+                record_role=existing.record_role,
+                archive_version=1,
+                domain=existing.domain,
+                event_type=existing.event_type,
+                event_time_start=new_dt,
+                event_time_end=new_end,
+                time_precision=existing.time_precision,
+                source_id=source_id,
+                source_kind=SourceKind.AGENT_REPORTED,
+                privacy_level=eff_priv,
+                supersedes_event_id=existing.event_id,
+                tags=new_tags,
+                evidence_refs=list(existing.evidence_refs),
+                payload=new_payload,
+                text_summary=new_summary,
+            )
+            ver = self._writer.commit(updated, previous=existing, privacy_floor=priv_floor)
+            self.index.enqueue_job(
+                idempotency_key=f"embed:{new_eid}",
+                job_type="embed",
+                target_event_id=new_eid,
+            )
+            self.index.record_audit(
+                caller=caller,
+                tool_name="update",
+                archive_version=ver,
+                max_privacy_level=priv_floor,
+                returned_ids=[stable_entity_id],
+                redacted_count=0,
+            )
+            return {
+                "status": "updated",
+                "event_id": new_eid,
+                "entity_id": stable_entity_id,
+                "revision": updated.revision,
+                "domain": existing.domain,
+                "kind": existing.event_type,
+                "archive_version": ver,
+            }
+
+    # ---------------- Tool 5: delete ----------------
+
+    def delete(
+        self,
+        *,
+        caller: str,
+        entity_id: str,
+        expected_revision: int | None = None,
+        privacy_floor: PrivacyLevel | None = None,
+        allowed_domains: list[str] | None = None,
+        can_write: bool | None = None,
+    ) -> dict[str, Any]:
+        priv_floor = self.resolve_privacy_floor(caller, privacy_floor)
+        if can_write is False:
+            raise PermissionError(f"Caller '{caller}' has read-only access")
+        clean_eid = entity_id.strip()
+        if not clean_eid:
+            raise ValueError("entity_id is required")
+
+        source_id = caller if caller.startswith("mcp:") else f"mcp:{caller}"
+        with self._writer.transaction():
+            existing = self.index.get_record_by_entity(clean_eid, max_privacy_level=priv_floor)
+            if existing is None:
+                raise ValueError(f"Active record not found: {clean_eid}")
+            if allowed_domains is not None and existing.domain not in allowed_domains:
+                raise PermissionError(
+                    f"Caller '{caller}' is not permitted to delete records in domain '{existing.domain}'"
+                )
+            if expected_revision is not None and existing.revision != expected_revision:
+                raise RecordConflict(
+                    f"Revision conflict: expected {expected_revision}, current is {existing.revision}"
+                )
+
+            stable_entity_id = existing.entity_id or existing.event_id
+            tomb_id = f"ev_del_{uuid.uuid4().hex[:14]}"
+            tombstone = EventRecord(
+                event_id=tomb_id,
+                entity_id=stable_entity_id,
+                revision=existing.revision + 1,
+                schema_version=existing.schema_version,
+                record_role=existing.record_role,
+                archive_version=1,
+                domain=existing.domain,
+                event_type=existing.event_type,
+                event_time_start=existing.event_time_start,
+                event_time_end=existing.event_time_end,
+                time_precision=existing.time_precision,
+                source_id=source_id,
+                source_kind=SourceKind.AGENT_REPORTED,
+                privacy_level=existing.privacy_level,
+                supersedes_event_id=existing.event_id,
+                is_tombstone=True,
+                tags=list(existing.tags),
+                payload={"deleted_entity_id": stable_entity_id, "deleted_event_id": existing.event_id},
+                text_summary=f"Deleted {stable_entity_id}",
+            )
+            ver = self._writer.commit(tombstone, previous=existing, privacy_floor=priv_floor)
+            self.index.record_audit(
+                caller=caller,
+                tool_name="delete",
+                archive_version=ver,
+                max_privacy_level=priv_floor,
+                returned_ids=[stable_entity_id],
+                redacted_count=0,
+            )
+            return {
+                "status": "deleted",
+                "tombstone_event_id": tomb_id,
+                "entity_id": stable_entity_id,
+                "revision": tombstone.revision,
+                "domain": existing.domain,
+                "kind": existing.event_type,
                 "archive_version": ver,
             }
 
@@ -470,12 +730,15 @@ class ContinuumMCPGateway:
     @staticmethod
     def tools_for_app(app: AppClientRecord) -> list[dict[str, Any]]:
         """Return MCP JSON Schema tool definitions permitted for `app`."""
+        writable_list = ContinuumMCPGateway.writable_domains_for_app(app)
+        writable_desc = ", ".join(writable_list) if writable_list else app.app_id
         tools: list[dict[str, Any]] = [
             {
                 "name": "search",
                 "description": (
                     f"Search personal memory across permitted data spaces (and this client's own space '{app.app_id}') "
-                    "using semantic/lexical matching or filters (domain, kind, tags, time range), enforcing privacy floor and redaction."
+                    "using preset templates, structured query planning, or filters (domain, kind, tags, time range), "
+                    "enforcing privacy floor and redaction."
                 ),
                 "inputSchema": {
                     "type": "object",
@@ -505,30 +768,98 @@ class ContinuumMCPGateway:
                     },
                 },
             },
+            {
+                "name": "list_schemas",
+                "description": (
+                    "Inspect registered table schemas, descriptions, required fields, and read/write permissions "
+                    "for authorized app domains before creating or updating structured records."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "domains": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Optional list of domains to inspect; omit to list all readable domains.",
+                        },
+                    },
+                },
+            },
         ]
 
         if app.can_write:
-            tools.append(
-                {
-                    "name": "add",
-                    "description": (
-                        f"Add a new memory record into this client's dedicated personal space ('{app.app_id}') "
-                        "within its privacy floor."
-                    ),
-                    "inputSchema": {
-                        "type": "object",
-                        "required": ["content"],
-                        "properties": {
-                            "content": {"type": "string", "description": "Human-readable memory or event summary"},
-                            "kind": {"type": "string", "default": "memory", "description": "Record type (e.g. memory, note, preference)"},
-                            "data": {"type": "object", "description": "Optional structured JSON fields"},
-                            "tags": {"type": "array", "items": {"type": "string"}},
-                            "event_time": {"type": "string", "description": "Optional ISO date/timestamp (defaults to now UTC)"},
-                            "idempotency_key": {"type": "string", "description": "Optional deduplication key for safe retries"},
-                            "privacy_level": {"type": "integer", "minimum": 0, "maximum": 2},
+            add_props: dict[str, Any] = {
+                "content": {"type": "string", "description": "Human-readable record summary"},
+                "kind": {"type": "string", "default": "memory", "description": "Record table kind (e.g. session, expense, memory)"},
+                "role": {"type": "string", "enum": ["fact", "entity", "catalog"], "default": "fact"},
+                "entity_id": {"type": "string", "description": "Optional stable entity ID"},
+                "data": {"type": "object", "description": "Structured JSON payload matching the target table schema"},
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "event_time": {"type": "string", "description": "Optional ISO date/timestamp (defaults to now UTC)"},
+                "idempotency_key": {"type": "string", "description": "Optional deduplication key for safe retries"},
+                "privacy_level": {"type": "integer", "minimum": 0, "maximum": 2},
+            }
+            if len(writable_list) > 1:
+                add_props = {
+                    "domain": {
+                        "type": "string",
+                        "enum": writable_list,
+                        "description": f"Target writable app/domain (defaults to '{app.app_id}'). Permitted: {writable_desc}",
+                    },
+                    **add_props,
+                }
+            tools.extend(
+                [
+                    {
+                        "name": "add",
+                        "description": (
+                            f"Create a new record in a writable domain ({writable_desc}; defaults to '{app.app_id}') "
+                            "within the client's privacy floor, validated against registered table schemas."
+                        ),
+                        "inputSchema": {
+                            "type": "object",
+                            "required": ["content"],
+                            "properties": add_props,
                         },
                     },
-                }
+                    {
+                        "name": "update",
+                        "description": (
+                            f"Update an existing record by entity_id in a writable domain ({writable_desc}), "
+                            "creating a new bi-temporal revision validated against table schemas."
+                        ),
+                        "inputSchema": {
+                            "type": "object",
+                            "required": ["entity_id"],
+                            "properties": {
+                                "entity_id": {"type": "string", "description": "Stable entity_id of the record to update"},
+                                "content": {"type": "string", "description": "Optional updated human-readable summary"},
+                                "data": {"type": "object", "description": "Optional structured JSON fields to update"},
+                                "merge": {"type": "boolean", "default": True, "description": "Merge data into existing payload (true) or replace it (false)"},
+                                "unset_keys": {"type": "array", "items": {"type": "string"}, "description": "Optional payload keys to remove"},
+                                "tags": {"type": "array", "items": {"type": "string"}},
+                                "event_time": {"type": "string", "description": "Optional updated ISO date/timestamp"},
+                                "privacy_level": {"type": "integer", "minimum": 0, "maximum": 2},
+                                "expected_revision": {"type": "integer", "minimum": 1, "description": "Optional optimistic lock revision"},
+                            },
+                        },
+                    },
+                    {
+                        "name": "delete",
+                        "description": (
+                            f"Soft-delete (tombstone) an existing record by entity_id in a writable domain ({writable_desc}), "
+                            "preserving full bi-temporal history."
+                        ),
+                        "inputSchema": {
+                            "type": "object",
+                            "required": ["entity_id"],
+                            "properties": {
+                                "entity_id": {"type": "string", "description": "Stable entity_id of the record to delete"},
+                                "expected_revision": {"type": "integer", "minimum": 1, "description": "Optional optimistic lock revision"},
+                            },
+                        },
+                    },
+                ]
             )
 
         if app.allowed_mcp_tools is not None:
@@ -549,13 +880,10 @@ class ContinuumMCPGateway:
             raise PermissionError(f"MCP tool '{tool_name}' is not exposed for client '{app.app_id}'")
         args = dict(arguments or {})
         caller = f"mcp:{app.app_id}"
+        read_allowed = self.readable_domains_for_app(app)
+        write_allowed = self.writable_domains_for_app(app)
 
         if tool_name == "search":
-            search_allowed = (
-                None
-                if app.allowed_domains is None
-                else list(dict.fromkeys([*app.allowed_domains, app.app_id]))
-            )
             return self.search(
                 query=args.get("query"),
                 template=args.get("template"),
@@ -571,23 +899,37 @@ class ContinuumMCPGateway:
                 archive_version=args.get("archive_version"),
                 caller=caller,
                 privacy_floor=app.max_privacy_level,
-                allowed_domains=search_allowed,
+                allowed_domains=read_allowed,
+            )
+
+        if tool_name == "list_schemas":
+            return self.list_schemas(
+                domains=args.get("domains"),
+                caller=caller,
+                privacy_floor=app.max_privacy_level,
+                allowed_domains=read_allowed,
+                writable_domains=write_allowed,
             )
 
         if tool_name == "add":
             raw_domain = args.get("domain")
-            if raw_domain is not None and str(raw_domain).strip() and str(raw_domain).strip() != app.app_id:
+            target_domain = str(raw_domain).strip() if raw_domain is not None and str(raw_domain).strip() else app.app_id
+            if not app.can_write:
+                raise PermissionError(f"Caller '{caller}' has read-only access")
+            if target_domain not in write_allowed:
                 raise PermissionError(
-                    f"MCP client '{app.app_id}' writes exclusively to its own space '{app.app_id}', "
-                    f"not '{str(raw_domain).strip()}'"
+                    f"MCP client '{app.app_id}' is not permitted to write to domain '{target_domain}' "
+                    f"(writable domains: {write_allowed})"
                 )
             raw_priv = args.get("privacy_level")
             eff_priv = PrivacyLevel(int(raw_priv)) if raw_priv is not None else None
             raw_data = args.get("data")
             return self.add(
                 content=str(args["content"]),
-                domain=app.app_id,
+                domain=target_domain,
                 kind=str(args.get("kind") or "memory"),
+                role=str(args.get("role") or "fact"),
+                entity_id=args.get("entity_id"),
                 data=raw_data if isinstance(raw_data, dict) else {},
                 tags=args.get("tags"),
                 event_time=args.get("event_time"),
@@ -596,7 +938,45 @@ class ContinuumMCPGateway:
                 can_write=app.can_write,
                 caller=caller,
                 privacy_floor=app.max_privacy_level,
-                allowed_domains=None,
+                allowed_domains=write_allowed,
+            )
+
+        if tool_name == "update":
+            if not app.can_write:
+                raise PermissionError(f"Caller '{caller}' has read-only access")
+            raw_priv = args.get("privacy_level")
+            eff_priv = PrivacyLevel(int(raw_priv)) if raw_priv is not None else None
+            raw_rev = args.get("expected_revision")
+            eff_rev = int(raw_rev) if raw_rev is not None else None
+            raw_data = args.get("data")
+            return self.update(
+                entity_id=str(args["entity_id"]),
+                content=str(args["content"]) if "content" in args and args["content"] is not None else None,
+                data=raw_data if isinstance(raw_data, dict) else None,
+                merge=bool(args.get("merge", True)),
+                unset_keys=args.get("unset_keys"),
+                tags=args.get("tags"),
+                event_time=args.get("event_time"),
+                privacy_level=eff_priv,
+                expected_revision=eff_rev,
+                can_write=app.can_write,
+                caller=caller,
+                privacy_floor=app.max_privacy_level,
+                allowed_domains=write_allowed,
+            )
+
+        if tool_name == "delete":
+            if not app.can_write:
+                raise PermissionError(f"Caller '{caller}' has read-only access")
+            raw_rev = args.get("expected_revision")
+            eff_rev = int(raw_rev) if raw_rev is not None else None
+            return self.delete(
+                entity_id=str(args["entity_id"]),
+                expected_revision=eff_rev,
+                can_write=app.can_write,
+                caller=caller,
+                privacy_floor=app.max_privacy_level,
+                allowed_domains=write_allowed,
             )
 
         raise KeyError(f"Unknown MCP tool: {tool_name}")

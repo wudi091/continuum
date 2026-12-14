@@ -192,6 +192,7 @@ class AppClientRecord(BaseModel):
     name: str
     client_kind: Literal["app", "mcp"] = "app"
     allowed_domains: list[str] | None = None  # None means unrestricted across all domains
+    writable_domains: list[str] | None = None  # For MCP clients: explicit extra app domains permitted for writes
     allowed_mcp_tools: list[str] | None = None  # None means all tools permitted by role/domains
     max_privacy_level: PrivacyLevel = PrivacyLevel.L1_CONTROLLED
     can_write: bool = True
