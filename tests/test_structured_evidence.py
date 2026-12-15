@@ -555,3 +555,98 @@ def test_descriptions_data_clues_and_global_domain_stage1(tmp_path):
         assert next(t for t in noop.json()["tables"] if t["kind"] == "session")["schema_version"] == 2
 
 
+def test_declared_catalog_table_searchable_without_polluting_timeline(tmp_path):
+    """Catalog reference tables stay out of default timeline queries, but are searchable explicitly."""
+    from continuum.mcp_server.gateway import ContinuumMCPGateway
+
+    app = create_backend_app(tmp_path / "data", admin_token="adm", enable_semantic_search=False)
+    with TestClient(app) as client:
+        client.headers["Authorization"] = "Bearer adm"
+        client.put("/v1/apps/workout/installation", json={
+            "name": "Workout",
+            "domain": "workout",
+            "tables": {
+                "session": {
+                    "description": "实际完成的训练记录",
+                    "search_aliases": ["训练记录"],
+                    "search_role": "fact",
+                    "data_schema": {"type": "object", "properties": {"name": {"type": "string"}}},
+                },
+                "exercise_catalog": {
+                    "description": "标准健身动作目录",
+                    "search_aliases": ["内置动作库", "动作目录"],
+                    "search_role": "catalog",
+                    "data_schema": {
+                        "type": "object",
+                        "properties": {
+                            "id": {"type": "string"},
+                            "name": {"type": "string"},
+                            "body_part_zh": {"type": "string"},
+                        },
+                    },
+                },
+            },
+        }).raise_for_status()
+
+        client.post("/v1/records", json={
+            "domain": "workout", "kind": "session", "role": "fact", "entity_id": "sess_1",
+            "occurred_at": "2026-12-08T10:00:00+08:00", "privacy_level": 1,
+            "summary": "推日 · 胸肩三头", "data": {"name": "推日 · 胸肩三头"},
+        }).raise_for_status()
+        client.post("/v1/records", json={
+            "domain": "workout", "kind": "exercise_catalog", "role": "catalog", "entity_id": "cat_0025",
+            "occurred_at": "2026-12-15T12:00:00+08:00", "privacy_level": 1,
+            "summary": "0025 barbell bench press | 胸部 / 胸肌 / 杠铃",
+            "data": {"id": "0025", "name": "barbell bench press", "body_part_zh": "胸部"},
+        }).raise_for_status()
+        client.post("/v1/records", json={
+            "domain": "workout", "kind": "exercise_catalog", "role": "catalog", "entity_id": "cat_0198",
+            "occurred_at": "2026-12-15T12:00:00+08:00", "privacy_level": 1,
+            "summary": "0198 cable pulldown | 背部 / 背阔肌 / 绳索",
+            "data": {"id": "0198", "name": "cable pulldown", "body_part_zh": "背部"},
+        }).raise_for_status()
+
+        # 1. Default whole-domain timeline & count MUST NOT be polluted by newer catalog records
+        latest = client.post("/v1/search", json={"query": "最新一条workout记录"}).json()
+        assert latest["results"][0]["entity_id"] == "sess_1"
+        total = client.post("/v1/search", json={"query": "workout有多少条记录"}).json()
+        assert total["structured"]["value"] == 1
+
+        # 2. Explicitly targeting the catalog table by alias hits Stage 1 and returns catalog count
+        cat_count = client.post("/v1/search", json={"query": "内置动作库有多少条"}).json()
+        assert cat_count["search_plan"]["intent_source"] == "template"
+        assert cat_count["structured"]["value"] == 2
+
+        # 3. Explicit HTTP search by kind finds catalog records
+        cat_http = client.post("/v1/search", json={
+            "query": "0025", "domains": ["workout"], "kind": "exercise_catalog", "lexical_only": True,
+        }).json()
+        assert [r["entity_id"] for r in cat_http["results"]] == ["cat_0025"]
+
+        # 4. Explicit roles=["fact"] still strictly excludes catalog records
+        fact_only = client.post("/v1/search", json={
+            "query": "0025", "domains": ["workout"], "kind": "exercise_catalog",
+            "roles": ["fact"], "lexical_only": True,
+        }).json()
+        assert fact_only["results"] == []
+
+        # 5. MCP Gateway: default search excludes catalog, while kind/roles/lexical_only finds it cleanly
+        bs = app.state.backend
+        gw = ContinuumMCPGateway(vault=bs.vault, index=bs.index)
+        mcp_default = gw.search(caller="local_trusted", domains=["workout"], query="最新一条workout记录")
+        assert [r["entity_id"] for r in mcp_default["results"]] == ["sess_1"]
+
+        mcp_by_kind = gw.search(
+            caller="local_trusted", domains=["workout"], kind="exercise_catalog",
+            query="bench press", lexical_only=True,
+        )
+        assert [r["entity_id"] for r in mcp_by_kind["results"]] == ["cat_0025"]
+
+        mcp_by_role = gw.search(
+            caller="local_trusted", domains=["workout"], roles=["catalog"],
+            query="背阔肌", lexical_only=True,
+        )
+        assert [r["entity_id"] for r in mcp_by_role["results"]] == ["cat_0198"]
+
+
+

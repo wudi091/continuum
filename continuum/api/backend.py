@@ -2464,7 +2464,13 @@ def create_backend_app(
 
     def run_search(req: SearchRequest, request: Request, client: AppClientRecord, trace: dict | None) -> dict[str, Any]:
         eff_domains = _resolve_read_domains(client, req.domains)
-        eff_roles = _parse_roles(req.roles) if req.roles is not None else [RecordRole.FACT, RecordRole.ENTITY]
+        explicit_roles = req.roles is not None
+        eff_roles = (
+            _parse_roles(req.roles)
+            if explicit_roles
+            else ([RecordRole.FACT, RecordRole.ENTITY, RecordRole.CATALOG] if req.kind else [RecordRole.FACT, RecordRole.ENTITY])
+        )
+        allow_declared_catalog = not explicit_roles
         target_ver = req.version if req.version is not None else state.index.get_active_version()
         try:
             zone = search_timezone(req.timezone)
@@ -2472,13 +2478,28 @@ def create_backend_app(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+        schemas = state.index.list_table_schemas(eff_domains, kind=req.kind)
         table_stats = state.index.table_catalog_stats(
             domains=eff_domains,
             roles=eff_roles,
             archive_version=target_ver,
             max_privacy_level=client.max_privacy_level,
         )
-        catalog = build_table_catalog(state.index.list_table_schemas(eff_domains, kind=req.kind), stats=table_stats)
+        if allow_declared_catalog and RecordRole.CATALOG not in eff_roles:
+            declared_catalog_ids = {
+                f"{t.domain}/{t.kind}" for t in schemas if t.definition.search_role == RecordRole.CATALOG
+            }
+            if declared_catalog_ids:
+                cat_stats = state.index.table_catalog_stats(
+                    domains=eff_domains,
+                    roles=[RecordRole.CATALOG],
+                    archive_version=target_ver,
+                    max_privacy_level=client.max_privacy_level,
+                )
+                for tid in declared_catalog_ids:
+                    if tid in cat_stats:
+                        table_stats[tid] = cat_stats[tid]
+        catalog = build_table_catalog(schemas, stats=table_stats)
         question = f"{req.previous_query}；追问：{req.query}" if req.previous_query else req.query
         fallback: str | None = None
         planned_topic: str | None = None
@@ -2510,6 +2531,7 @@ def create_backend_app(
                 zone=zone, bounds=bounds, roles=eff_roles, privacy=client.max_privacy_level,
                 evidence=req.evidence, version=target_ver, limit=req.top_k,
                 scan_limit=structured_record_limit, trace=trace,
+                allow_declared_catalog=allow_declared_catalog,
             )
             assert structured is not None
             search_plan["intent_source"] = "template"
@@ -2598,6 +2620,7 @@ def create_backend_app(
                     zone=zone, bounds=bounds, roles=eff_roles, privacy=client.max_privacy_level,
                     evidence=req.evidence, version=target_ver, limit=req.top_k,
                     scan_limit=structured_record_limit, trace=trace,
+                    allow_declared_catalog=allow_declared_catalog,
                 )
                 if mode != "search":
                     assert structured is not None

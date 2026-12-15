@@ -204,6 +204,8 @@ class ContinuumMCPGateway:
         template_params: dict[str, Any] | None = None,
         domains: list[str] | None = None,
         kind: str | None = None,
+        roles: list[str] | None = None,
+        lexical_only: bool = False,
         tags: list[str] | None = None,
         start: str | None = None,
         end: str | None = None,
@@ -218,7 +220,16 @@ class ContinuumMCPGateway:
         eff_domains = self._resolve_domains(domains, allowed_domains, caller=caller)
         target_ver = archive_version if archive_version is not None else self.index.get_active_version()
         clamped_limit = max(1, min(int(limit), 100))
-        default_roles = [RecordRole.FACT, RecordRole.ENTITY]
+        explicit_roles = roles is not None
+        if explicit_roles:
+            eff_roles = [RecordRole(str(r).strip().lower()) for r in roles or []]
+            if not eff_roles:
+                eff_roles = [RecordRole.FACT, RecordRole.ENTITY]
+        elif kind:
+            eff_roles = [RecordRole.FACT, RecordRole.ENTITY, RecordRole.CATALOG]
+        else:
+            eff_roles = [RecordRole.FACT, RecordRole.ENTITY]
+        allow_declared_catalog = not explicit_roles
 
         zone = search_timezone(timezone_name)
         bounds = search_range(start, end, zone)
@@ -232,13 +243,28 @@ class ContinuumMCPGateway:
         intent_source: Literal["literal", "model", "template"] | None = None
 
         query_text = (query or "").strip()
+        schemas = self.index.list_table_schemas(eff_domains, kind=kind)
         table_stats = self.index.table_catalog_stats(
             domains=eff_domains,
-            roles=default_roles,
+            roles=eff_roles,
             archive_version=target_ver,
             max_privacy_level=priv_floor,
         )
-        catalog = build_table_catalog(self.index.list_table_schemas(eff_domains, kind=kind), stats=table_stats)
+        if allow_declared_catalog and RecordRole.CATALOG not in eff_roles:
+            declared_catalog_ids = {
+                f"{t.domain}/{t.kind}" for t in schemas if t.definition.search_role == RecordRole.CATALOG
+            }
+            if declared_catalog_ids:
+                cat_stats = self.index.table_catalog_stats(
+                    domains=eff_domains,
+                    roles=[RecordRole.CATALOG],
+                    archive_version=target_ver,
+                    max_privacy_level=priv_floor,
+                )
+                for tid in declared_catalog_ids:
+                    if tid in cat_stats:
+                        table_stats[tid] = cat_stats[tid]
+        catalog = build_table_catalog(schemas, stats=table_stats)
         active_reader = self.intent_reader
         if should_synthesize_answer(active_reader) and (self.planner is not None or active_reader is not None):
             answer_fn = (
@@ -262,21 +288,22 @@ class ContinuumMCPGateway:
         # Stage 1: Preset Query Template (Explicit or High-Confidence Match)
         planned = None
         matched_tpl_id: str | None = None
-        if template:
-            hit = resolve_explicit_template(
-                template, template_params or {}, catalog, zone, question=query_text,
-            )
-            if hit is not None:
-                planned = (hit[0], hit[1])
-                matched_tpl_id = hit[2]
-        elif query_text and catalog.tables:
-            hit = match_preset_template(query_text, catalog, zone)
-            if hit is not None:
-                planned = (hit[0], hit[1])
-                matched_tpl_id = hit[2]
+        if not lexical_only:
+            if template:
+                hit = resolve_explicit_template(
+                    template, template_params or {}, catalog, zone, question=query_text,
+                )
+                if hit is not None:
+                    planned = (hit[0], hit[1])
+                    matched_tpl_id = hit[2]
+            elif query_text and catalog.tables:
+                hit = match_preset_template(query_text, catalog, zone)
+                if hit is not None:
+                    planned = (hit[0], hit[1])
+                    matched_tpl_id = hit[2]
 
         # Stage 2: Model-Generated Unified Query Plan
-        if planned is None and query_text and (self.planner is not None or self.intent_reader is not None):
+        if not lexical_only and planned is None and query_text and (self.planner is not None or self.intent_reader is not None):
             try:
                 if self.planner is not None:
                     planned = self.planner.plan(query_text, catalog, zone)
@@ -292,9 +319,10 @@ class ContinuumMCPGateway:
                 question=query_text or (matched_tpl_id or ""), index=self.index, client=report_client,
                 serialize=lambda ev: self._sanitize_event_for_caller(ev, priv_floor),
                 serialize_for_report=_serialize_report_row,
-                zone=zone, bounds=bounds, roles=default_roles, privacy=priv_floor,
+                zone=zone, bounds=bounds, roles=eff_roles, privacy=priv_floor,
                 evidence=evidence, version=target_ver, limit=clamped_limit,
                 scan_limit=self.structured_record_limit, tags=tags, count_redactions=True,
+                allow_declared_catalog=allow_declared_catalog,
             )
             if matched_tpl_id is not None:
                 search_plan["intent_source"] = "template"
@@ -334,7 +362,7 @@ class ContinuumMCPGateway:
             self.index, query_text,
             topic=planned_topic, start=start, end=end, planned_windows=planned_windows,
             timezone_name=timezone_name, evidence=evidence, planned_evidence=planned_evidence,
-            intent_source=intent_source, domains=eff_domains, roles=default_roles, kind=kind, tags=tags,
+            intent_source=intent_source, domains=eff_domains, roles=eff_roles, kind=kind, tags=tags,
             archive_version=target_ver, max_privacy_level=priv_floor, limit=clamped_limit,
             count_redactions=True,
         )
@@ -756,7 +784,17 @@ class ContinuumMCPGateway:
                             "description": "Optional parameters for the selected preset template",
                         },
                         "domains": {"type": "array", "items": {"type": "string"}},
-                        "kind": {"type": "string", "description": "Optional record type filter (e.g. expense, workout, memory)"},
+                        "kind": {"type": "string", "description": "Optional record type filter (e.g. session, exercise_catalog, memory); specifying kind also searches catalog records."},
+                        "roles": {
+                            "type": "array",
+                            "items": {"type": "string", "enum": ["fact", "entity", "catalog"]},
+                            "description": "Optional record roles filter (defaults to ['fact', 'entity']; pass ['catalog'] or specify kind to query reference catalogs).",
+                        },
+                        "lexical_only": {
+                            "type": "boolean",
+                            "default": False,
+                            "description": "Skip LLM query planning and run fast SQLite lexical/filter lookup directly (ideal for ID or keyword lookups in catalogs).",
+                        },
                         "tags": {"type": "array", "items": {"type": "string"}},
                         "start": {"type": "string", "description": "Optional inclusive ISO date (YYYY-MM-DD) or timestamp"},
                         "end": {"type": "string", "description": "Optional inclusive ISO date (YYYY-MM-DD) or timestamp"},
@@ -890,6 +928,8 @@ class ContinuumMCPGateway:
                 template_params=args.get("template_params"),
                 domains=args.get("domains"),
                 kind=args.get("kind"),
+                roles=args.get("roles"),
+                lexical_only=bool(args.get("lexical_only", False)),
                 tags=args.get("tags"),
                 start=args.get("start"),
                 end=args.get("end"),

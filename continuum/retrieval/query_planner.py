@@ -866,6 +866,7 @@ def execute_unified_plan(
     count_redactions: bool = False,
     now: datetime | None = None,
     trace: dict[str, Any] | None = None,
+    allow_declared_catalog: bool = False,
 ) -> tuple[str, dict[str, Any], dict[str, Any] | None, list[dict[str, Any]], int, list[RecordRole]]:
     """Deterministically validate and execute a UnifiedPlanDraft.
 
@@ -916,7 +917,13 @@ def execute_unified_plan(
             windows, ok = _merge_windows(op.dates, date_map, bounds)
             if not ok:
                 return "structured", base_plan, {"operation": "unresolved", "reason": "uncertain_conditions"}, [], 0, roles
-            op_roles = [r for r in roles if r == tbl.definition.search_role] if tbl.definition.search_role else roles
+            if tbl.definition.search_role:
+                if tbl.definition.search_role == RecordRole.CATALOG and (RecordRole.CATALOG in roles or allow_declared_catalog):
+                    op_roles = [RecordRole.CATALOG]
+                else:
+                    op_roles = [r for r in roles if r == tbl.definition.search_role]
+            else:
+                op_roles = roles
             eff_ev = None if evidence == "any" else (evidence or (draft.evidence or None))
             events, _, _ = index.query_records(
                 domains=[tbl.domain], event_type=tbl.kind, roles=op_roles,
@@ -1020,7 +1027,13 @@ def execute_unified_plan(
     if not ok:
         return "structured", base_plan, {"operation": "unresolved", "reason": "uncertain_conditions"}, [], 0, roles
 
-    eff_roles = [r for r in roles if r == tbl.definition.search_role] if (tbl and tbl.definition.search_role) else roles
+    if tbl and tbl.definition.search_role:
+        if tbl.definition.search_role == RecordRole.CATALOG and (RecordRole.CATALOG in roles or allow_declared_catalog):
+            eff_roles = [RecordRole.CATALOG]
+        else:
+            eff_roles = [r for r in roles if r == tbl.definition.search_role]
+    else:
+        eff_roles = roles
     eff_evidence = None if evidence == "any" else (evidence or (draft.evidence or None))
     sort_dir = "occurred_at" if draft.order == "earliest" else "-occurred_at"
     eff_take = max(1, draft.take)
