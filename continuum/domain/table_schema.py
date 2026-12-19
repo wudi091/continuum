@@ -63,7 +63,10 @@ class TableDefinition(BaseModel):
     data_schema: dict[str, Any]
     description: str | None = Field(default=None, min_length=1, max_length=240)
     references: dict[str, str] = Field(default_factory=dict)
-    search_role: RecordRole | None = None
+    reference_only: bool = Field(
+        default=False,
+        description="Mark static reference catalogs or config tables to skip in default archive-wide searches.",
+    )
     search_aliases: list[SearchTerm] = Field(
         default_factory=list, max_length=32, description="Names and verbs referring to records of this table.",
     )
@@ -79,6 +82,17 @@ class TableDefinition(BaseModel):
         default_factory=dict,
         description="Payload field equalities for records written under this schema. An empty predicate covers all of them.",
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _migrate_legacy_search_role(cls, raw: Any) -> Any:
+        if isinstance(raw, dict) and "search_role" in raw:
+            data = dict(raw)
+            legacy_role = data.pop("search_role")
+            if "reference_only" not in data and str(legacy_role or "").strip().lower() == "catalog":
+                data["reference_only"] = True
+            return data
+        return raw
 
     @model_validator(mode="after")
     def normalize(self) -> TableDefinition:
@@ -166,7 +180,7 @@ class TableDefinition(BaseModel):
             json.dumps(previous.data_schema, sort_keys=True) == json.dumps(restricted, sort_keys=True)
             and {key: value for key, value in self.references.items() if key in fields} == previous.references
             and previous.description in (None, self.description)
-            and previous.search_role in (None, self.search_role)
+            and (not previous.reference_only or self.reference_only)
             and set(previous.search_aliases).issubset(self.search_aliases)
             and set(previous.search_summary_terms).issubset(self.search_summary_terms)
             and set(previous.search_summary_aspects).issubset(self.search_summary_aspects)

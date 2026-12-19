@@ -204,6 +204,7 @@ class ContinuumMCPGateway:
         template_params: dict[str, Any] | None = None,
         domains: list[str] | None = None,
         kind: str | None = None,
+        include_reference: bool = False,
         roles: list[str] | None = None,
         lexical_only: bool = False,
         tags: list[str] | None = None,
@@ -221,15 +222,18 @@ class ContinuumMCPGateway:
         target_ver = archive_version if archive_version is not None else self.index.get_active_version()
         clamped_limit = max(1, min(int(limit), 100))
         explicit_roles = roles is not None
+        ref_tables = self.index.list_reference_tables(eff_domains)
         if explicit_roles:
-            eff_roles = [RecordRole(str(r).strip().lower()) for r in roles or []]
+            eff_roles: list[RecordRole] | None = [RecordRole(str(r).strip().lower()) for r in roles or []]
             if not eff_roles:
                 eff_roles = [RecordRole.FACT, RecordRole.ENTITY]
-        elif kind:
-            eff_roles = [RecordRole.FACT, RecordRole.ENTITY, RecordRole.CATALOG]
+            exclude_tables: list[tuple[str, str]] | None = None
+        elif kind or include_reference:
+            eff_roles = None
+            exclude_tables = None
         else:
             eff_roles = [RecordRole.FACT, RecordRole.ENTITY]
-        allow_declared_catalog = not explicit_roles
+            exclude_tables = ref_tables or None
 
         zone = search_timezone(timezone_name)
         bounds = search_range(start, end, zone)
@@ -246,24 +250,10 @@ class ContinuumMCPGateway:
         schemas = self.index.list_table_schemas(eff_domains, kind=kind)
         table_stats = self.index.table_catalog_stats(
             domains=eff_domains,
-            roles=eff_roles,
+            roles=eff_roles if explicit_roles else None,
             archive_version=target_ver,
             max_privacy_level=priv_floor,
         )
-        if allow_declared_catalog and RecordRole.CATALOG not in eff_roles:
-            declared_catalog_ids = {
-                f"{t.domain}/{t.kind}" for t in schemas if t.definition.search_role == RecordRole.CATALOG
-            }
-            if declared_catalog_ids:
-                cat_stats = self.index.table_catalog_stats(
-                    domains=eff_domains,
-                    roles=[RecordRole.CATALOG],
-                    archive_version=target_ver,
-                    max_privacy_level=priv_floor,
-                )
-                for tid in declared_catalog_ids:
-                    if tid in cat_stats:
-                        table_stats[tid] = cat_stats[tid]
         catalog = build_table_catalog(schemas, stats=table_stats)
         active_reader = self.intent_reader
         if should_synthesize_answer(active_reader) and (self.planner is not None or active_reader is not None):
@@ -322,7 +312,7 @@ class ContinuumMCPGateway:
                 zone=zone, bounds=bounds, roles=eff_roles, privacy=priv_floor,
                 evidence=evidence, version=target_ver, limit=clamped_limit,
                 scan_limit=self.structured_record_limit, tags=tags, count_redactions=True,
-                allow_declared_catalog=allow_declared_catalog,
+                exclude_tables=exclude_tables, explicit_roles=explicit_roles,
             )
             if matched_tpl_id is not None:
                 search_plan["intent_source"] = "template"
@@ -362,7 +352,7 @@ class ContinuumMCPGateway:
             self.index, query_text,
             topic=planned_topic, start=start, end=end, planned_windows=planned_windows,
             timezone_name=timezone_name, evidence=evidence, planned_evidence=planned_evidence,
-            intent_source=intent_source, domains=eff_domains, roles=eff_roles, kind=kind, tags=tags,
+            intent_source=intent_source, domains=eff_domains, roles=eff_roles, exclude_tables=exclude_tables, kind=kind, tags=tags,
             archive_version=target_ver, max_privacy_level=priv_floor, limit=clamped_limit,
             count_redactions=True,
         )
@@ -422,8 +412,8 @@ class ContinuumMCPGateway:
                 "schema_version": t.schema_version,
                 "writable": t.domain in writable_set,
                 "description": t.definition.description,
+                "reference_only": bool(t.definition.reference_only),
                 "search_aliases": list(t.definition.search_aliases),
-                "search_role": t.definition.search_role.value if t.definition.search_role else None,
                 "data_schema": t.definition.data_schema,
                 "references": dict(t.definition.references),
                 "search_fields": {k: v.model_dump(mode="json") for k, v in t.definition.search_fields.items()},
@@ -784,11 +774,11 @@ class ContinuumMCPGateway:
                             "description": "Optional parameters for the selected preset template",
                         },
                         "domains": {"type": "array", "items": {"type": "string"}},
-                        "kind": {"type": "string", "description": "Optional record type filter (e.g. session, exercise_catalog, memory); specifying kind also searches catalog records."},
-                        "roles": {
-                            "type": "array",
-                            "items": {"type": "string", "enum": ["fact", "entity", "catalog"]},
-                            "description": "Optional record roles filter (defaults to ['fact', 'entity']; pass ['catalog'] or specify kind to query reference catalogs).",
+                        "kind": {"type": "string", "description": "Optional record table filter (e.g. session, exercise_catalog, memory); specifying kind also searches reference_only tables."},
+                        "include_reference": {
+                            "type": "boolean",
+                            "default": False,
+                            "description": "Include static reference/config tables (e.g. catalogs) when browsing without a specific kind.",
                         },
                         "lexical_only": {
                             "type": "boolean",
@@ -829,7 +819,6 @@ class ContinuumMCPGateway:
             add_props: dict[str, Any] = {
                 "content": {"type": "string", "description": "Human-readable record summary"},
                 "kind": {"type": "string", "default": "memory", "description": "Record table kind (e.g. session, expense, memory)"},
-                "role": {"type": "string", "enum": ["fact", "entity", "catalog"], "default": "fact"},
                 "entity_id": {"type": "string", "description": "Optional stable entity ID"},
                 "data": {"type": "object", "description": "Structured JSON payload matching the target table schema"},
                 "tags": {"type": "array", "items": {"type": "string"}},
@@ -928,6 +917,7 @@ class ContinuumMCPGateway:
                 template_params=args.get("template_params"),
                 domains=args.get("domains"),
                 kind=args.get("kind"),
+                include_reference=bool(args.get("include_reference", False)),
                 roles=args.get("roles"),
                 lexical_only=bool(args.get("lexical_only", False)),
                 tags=args.get("tags"),

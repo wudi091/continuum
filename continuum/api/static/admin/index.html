@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Continuum</title>
-  <link rel="stylesheet" href="assets/console.css?v=mcp-perm-3">
-  <script type="module" src="assets/console.js?v=mcp-perm-3"></script>
+  <link rel="stylesheet" href="assets/console.css?v=no-role-1">
+  <script type="module" src="assets/console.js?v=no-role-1"></script>
 </head>
 <body>
   <!-- ==================== FIRST-RUN OWNER SETUP ==================== -->
@@ -357,28 +357,14 @@
 
             <p id="schema-error" class="alert danger" role="alert"></p>
 
-            <!-- Authentic PocketBase v0.43 Pill Searchbar (Role filter tucked inside left 🔍▾ dropdown) -->
+            <!-- Pill Searchbar -->
             <form id="record-search-form" class="searchbar" method="post">
-              <div class="searchbar-dropdown-wrap">
-                <button id="role-filter-trigger" type="button" class="searchbar-addon-btn" aria-haspopup="menu" aria-expanded="false" title="按记录角色筛选">
-                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <circle cx="11" cy="11" r="8"/>
-                    <path d="m21 21-4.3-4.3"/>
-                  </svg>
-                  <svg class="caret-sm" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <polyline points="6 9 12 15 18 9"/>
-                  </svg>
-                </button>
-                <div id="role-filter-menu" class="pb-dropdown left" role="menu" hidden>
-                  <div class="dropdown-heading">按记录角色筛选</div>
-                  <button type="button" class="dropdown-item active" data-role-filter="" role="menuitem">全部角色</button>
-                  <button type="button" class="dropdown-item" data-role-filter="fact" role="menuitem">fact · 时间线事实</button>
-                  <button type="button" class="dropdown-item" data-role-filter="entity" role="menuitem">entity · 业务实体</button>
-                  <button type="button" class="dropdown-item" data-role-filter="catalog" role="menuitem">catalog · 内部字典</button>
-                </div>
-              </div>
-
-              <span id="active-role-badge" class="search-role-pill" hidden></span>
+              <span class="searchbar-addon-btn" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="11" cy="11" r="8"/>
+                  <path d="m21 21-4.3-4.3"/>
+                </svg>
+              </span>
 
               <input id="record-search" type="search" aria-label="搜索记录" placeholder="搜索记录 ID、关键词或字段内容..." autocomplete="off" spellcheck="false">
               <button id="record-search-clear" type="button" class="btn sm transparent pill" hidden>清除</button>
@@ -819,24 +805,9 @@
         </div>
       </div>
 
-      <div class="form-row">
-        <div class="form-field">
-          <label for="new-rec-id">记录 ID（留空自动生成）</label>
-          <input id="new-rec-id" name="entityId" class="mono" maxlength="64" placeholder="自动生成 rec_..." autocomplete="off" spellcheck="false">
-        </div>
-        <div class="form-field">
-          <label for="new-rec-role">记录角色 (Role)</label>
-          <div class="select-wrap">
-            <select id="new-rec-role" name="role">
-              <option value="fact" selected>fact · 时间线事实</option>
-              <option value="entity">entity · 业务实体</option>
-              <option value="catalog">catalog · 内部字典</option>
-            </select>
-            <svg class="select-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="6 9 12 15 18 9"/>
-            </svg>
-          </div>
-        </div>
+      <div class="form-field">
+        <label for="new-rec-id">记录 ID（留空自动生成）</label>
+        <input id="new-rec-id" name="entityId" class="mono" maxlength="64" placeholder="自动生成 rec_..." autocomplete="off" spellcheck="false">
       </div>
 
       <div class="form-field">

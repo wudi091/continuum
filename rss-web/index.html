@@ -1,0 +1,4118 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#111112" media="(prefers-color-scheme: dark)" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Continuum." />
+  <meta name="referrer" content="strict-origin" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23111111'/%3E%3Ctext x='32' y='43' text-anchor='middle' font-family='-apple-system,sans-serif' font-size='32' font-weight='800' fill='%23ffffff'%3EC.%3C/text%3E%3C/svg%3E" />
+  <title>Continuum.</title>
+  <style>
+    :root {
+      --bg: #ffffff;
+      --bg-subtle: #fafaf8;
+      --bg-hover: #f5f5f2;
+      --bg-elevated: #ffffff;
+      --bg-bar: rgba(255, 255, 255, 0.88);
+      --border: #ecece8;
+      --border-strong: #d8d8d2;
+      --ink: #111111;
+      --ink-secondary: #52524e;
+      --ink-muted: #8f8f88;
+      --ink-faint: #b8b8b0;
+      --pill-bg: #111111;
+      --pill-fg: #ffffff;
+      --star: #b86e00;
+      --star-bg: #fdf6e7;
+      --ok: #15803d;
+      --ok-bg: #ecfdf3;
+      --danger: #c81e1e;
+      --danger-bg: #fef2f2;
+      --code-bg: #f5f5f2;
+      --shadow: 0 20px 50px rgba(0, 0, 0, 0.12), 0 0 0 1px rgba(0, 0, 0, 0.06);
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --font-serif: "Songti SC", "Noto Serif SC", "Source Han Serif SC", Georgia, Cambria, serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --reader-size: 16.5px;
+      --reader-font: var(--font-sans);
+    }
+
+    html[data-theme="dark"] {
+      --bg: #111112;
+      --bg-subtle: #161618;
+      --bg-hover: #1c1c20;
+      --bg-elevated: #18181b;
+      --bg-bar: rgba(17, 17, 18, 0.88);
+      --border: #232327;
+      --border-strong: #34343b;
+      --ink: #ededeb;
+      --ink-secondary: #a1a1aa;
+      --ink-muted: #6e6e77;
+      --ink-faint: #46464e;
+      --pill-bg: #ededeb;
+      --pill-fg: #111112;
+      --star: #e5a93c;
+      --star-bg: rgba(229, 169, 60, 0.12);
+      --ok: #4ade80;
+      --ok-bg: rgba(74, 222, 128, 0.12);
+      --danger: #f87171;
+      --danger-bg: rgba(248, 113, 113, 0.12);
+      --code-bg: #1a1a1f;
+      --shadow: 0 24px 60px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.08);
+    }
+
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+
+    button, input, select, textarea {
+      font: inherit;
+      color: inherit;
+    }
+
+    button {
+      cursor: pointer;
+      border: none;
+      background: transparent;
+      padding: 0;
+      touch-action: manipulation;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    a { color: inherit; }
+
+    svg.ic {
+      width: 16px;
+      height: 16px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.75;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex-shrink: 0;
+      display: block;
+    }
+    svg.ic-sm { width: 14px; height: 14px; }
+    svg.ic-xs { width: 12px; height: 12px; }
+    svg.ic-fill { fill: currentColor; }
+
+    /* ---------------- Strict Auth Gate (Zen Login Screen) ---------------- */
+
+    .auth-gate {
+      min-height: 100vh;
+      min-height: 100dvh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 32px 20px;
+      background: var(--bg);
+    }
+
+    .auth-box {
+      width: 100%;
+      max-width: 380px;
+      display: flex;
+      flex-direction: column;
+      gap: 22px;
+    }
+
+    .auth-brand {
+      font-size: 28px;
+      font-weight: 780;
+      letter-spacing: -0.04em;
+      line-height: 1.15;
+    }
+
+    .auth-sub {
+      margin-top: 6px;
+      font-size: 14px;
+      color: var(--ink-muted);
+      line-height: 1.6;
+    }
+
+    .auth-primary-btn {
+      width: 100%;
+      padding: 12px 18px;
+      border-radius: 10px;
+      background: var(--pill-bg);
+      color: var(--pill-fg);
+      font-size: 14.5px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: opacity 0.14s, transform 0.1s;
+    }
+    .auth-primary-btn:hover { opacity: 0.88; }
+    .auth-primary-btn:active { transform: scale(0.995); }
+    .auth-primary-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    .auth-err {
+      padding: 10px 12px;
+      border-radius: 9px;
+      background: var(--danger-bg);
+      color: var(--danger);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    .auth-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--ink-muted);
+    }
+
+    .auth-loading {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 14px;
+      color: var(--ink-muted);
+    }
+
+    /* ---------------- Top Navigation Bar ---------------- */
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      height: 56px;
+      background: var(--bg-bar);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .topbar-inner {
+      max-width: 960px;
+      height: 100%;
+      margin: 0 auto;
+      padding: 0 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .brand {
+      font-size: 15.5px;
+      font-weight: 750;
+      letter-spacing: -0.03em;
+      color: var(--ink);
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+    }
+    .brand-dot { color: var(--ink-muted); }
+
+    .nav-links {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 22px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      height: 100%;
+    }
+    .nav-links::-webkit-scrollbar { display: none; }
+
+    .nav-indicator {
+      position: absolute;
+      left: 0;
+      bottom: 0;
+      height: 1.5px;
+      background: var(--ink);
+      border-radius: 2px;
+      pointer-events: none;
+      opacity: 0;
+      transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), width 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.15s;
+      will-change: transform, width;
+    }
+
+    .nav-tab {
+      position: relative;
+      height: 100%;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--ink-muted);
+      white-space: nowrap;
+      transition: color 0.14s, transform 0.1s;
+    }
+    .nav-tab:hover { color: var(--ink); }
+    .nav-tab:active { transform: scale(0.96); }
+    .nav-tab.active {
+      color: var(--ink);
+      font-weight: 600;
+    }
+    .nav-num {
+      font-size: 11.5px;
+      color: var(--ink-muted);
+      font-variant-numeric: tabular-nums;
+      font-weight: 500;
+    }
+
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+
+    .icon-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      display: inline-grid;
+      place-items: center;
+      color: var(--ink-secondary);
+      transition: background 0.12s, color 0.12s, transform 0.12s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .icon-btn:hover { background: var(--bg-hover); color: var(--ink); }
+    .icon-btn:active { transform: scale(0.91); }
+    .icon-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+    .icon-btn.spin svg { animation: spin 0.9s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .progress-rail {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: -1px;
+      height: 2px;
+      overflow: hidden;
+      pointer-events: none;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--ink);
+      transition: width 0.16s ease-out;
+      will-change: width;
+    }
+    .progress-fill.reading-track { transition: width 0.06s linear; }
+
+    @keyframes zenEnter {
+      from { opacity: 0; transform: translateY(7px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes starPop {
+      0% { transform: scale(1); }
+      45% { transform: scale(1.28); }
+      100% { transform: scale(1); }
+    }
+    @keyframes returnFlash {
+      0% { background: var(--bg-hover); }
+      100% { background: transparent; }
+    }
+    .zen-enter { animation: zenEnter 0.18s cubic-bezier(0.22, 1, 0.36, 1); }
+    .star-pop { animation: starPop 0.24s cubic-bezier(0.22, 1, 0.36, 1); }
+    .return-pulse { animation: returnFlash 0.75s ease-out; }
+    .row-leaving {
+      opacity: 0 !important;
+      transform: translateX(12px) scale(0.985) !important;
+      pointer-events: none;
+      transition: opacity 0.16s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1) !important;
+    }
+
+    /* ---------------- Main Centered Container ---------------- */
+
+    .main-shell {
+      max-width: 780px;
+      margin: 0 auto;
+      padding: 32px 24px 96px;
+      transition: max-width 0.18s ease;
+    }
+    .main-shell.wide-grid { max-width: 1080px; }
+
+    /* Stream View */
+    .stream-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 18px;
+      flex-wrap: wrap;
+    }
+
+    .stream-title-group {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .stream-title {
+      font-size: 25px;
+      font-weight: 750;
+      letter-spacing: -0.03em;
+      line-height: 1.25;
+      margin: 0;
+    }
+
+    .stream-sub {
+      font-size: 13px;
+      color: var(--ink-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .stream-controls {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 13px;
+      color: var(--ink-muted);
+    }
+
+    .view-switch {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg-subtle);
+    }
+    .view-switch button {
+      width: 28px;
+      height: 26px;
+      border-radius: 6px;
+      display: grid;
+      place-items: center;
+      color: var(--ink-muted);
+      transition: background 0.12s, color 0.12s;
+    }
+    .view-switch button:hover { color: var(--ink); }
+    .view-switch button.active {
+      background: var(--bg);
+      color: var(--ink);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+    }
+
+    .text-action {
+      color: var(--ink-muted);
+      font-size: 13px;
+      transition: color 0.12s;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .text-action:hover { color: var(--ink); }
+    .text-action.active { color: var(--ink); font-weight: 600; }
+
+    /* Inline Search Bar */
+    .search-strip {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 12px;
+      margin-bottom: 18px;
+      border-radius: 10px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-subtle);
+    }
+    .search-strip input {
+      flex: 1;
+      border: none;
+      background: transparent;
+      outline: none;
+      font-size: 14px;
+      min-width: 0;
+    }
+    .search-strip input::placeholder { color: var(--ink-muted); }
+
+    /* Stream Mode 1: Intuitive Media List (Compact, zero dead whitespace) */
+    .stream-list {
+      border-top: 1px solid var(--border);
+    }
+
+    .entry-row {
+      position: relative;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 18px;
+      padding: 15px 10px;
+      margin: 0 -10px;
+      border-bottom: 1px solid var(--border);
+      cursor: pointer;
+      border-radius: 10px;
+      transition: background 0.12s, transform 0.12s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.16s;
+    }
+    .entry-row:hover { background: var(--bg-hover); }
+    .entry-row:active { transform: scale(0.993); }
+    .entry-row.active-cursor { background: var(--bg-hover); }
+
+    .entry-main {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .entry-kicker {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+      color: var(--ink-muted);
+      margin-bottom: 5px;
+      line-height: 1.3;
+    }
+
+    .unread-indicator {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--ink);
+      flex-shrink: 0;
+    }
+    .entry-row.read .unread-indicator,
+    .feed-card.read .unread-indicator,
+    .exp-item.read .unread-indicator { display: none; }
+
+    .entry-source {
+      font-weight: 550;
+      color: var(--ink-secondary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 200px;
+    }
+
+    .entry-time {
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .star-mark { color: var(--star); display: inline-flex; }
+
+    .entry-title {
+      font-size: 16px;
+      font-weight: 630;
+      line-height: 1.42;
+      letter-spacing: -0.015em;
+      color: var(--ink);
+      margin: 0;
+      word-break: break-word;
+    }
+    .entry-row.read .entry-title,
+    .feed-card.read .entry-title,
+    .exp-item.read .entry-title {
+      font-weight: 500;
+      color: var(--ink-secondary);
+    }
+    .entry-row:hover .entry-title { color: var(--ink); }
+
+    .entry-excerpt {
+      margin: 5px 0 0;
+      font-size: 13.5px;
+      line-height: 1.58;
+      color: var(--ink-muted);
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    .entry-thumb-wrap {
+      flex-shrink: 0;
+      width: 96px;
+      height: 76px;
+      border-radius: 9px;
+      overflow: hidden;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+    }
+    .entry-thumb-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .entry-row:hover .entry-thumb-wrap img { transform: scale(1.04); }
+
+    .entry-mini-gallery {
+      display: flex;
+      gap: 6px;
+      margin-top: 9px;
+    }
+    .entry-mini-gallery img {
+      width: 84px;
+      height: 64px;
+      object-fit: cover;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--bg-subtle);
+      display: block;
+    }
+
+    .row-quick-actions {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      display: flex;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 8px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.12s;
+    }
+    .entry-row:hover .row-quick-actions,
+    .feed-card:hover .row-quick-actions {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .row-qbtn {
+      width: 26px;
+      height: 26px;
+      border-radius: 6px;
+      display: grid;
+      place-items: center;
+      color: var(--ink-muted);
+      transition: background 0.12s, color 0.12s, transform 0.12s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .row-qbtn:hover { background: var(--bg-hover); color: var(--ink); }
+    .row-qbtn:active { transform: scale(0.88); }
+    .row-qbtn.starred { color: var(--star); }
+
+    /* Stream Mode 2: Visual Card Grid (Great for MUJI / Uniqlo / Weekly / Images) */
+    .stream-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(235px, 1fr));
+      gap: 16px;
+    }
+    .feed-card {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      background: var(--bg);
+      cursor: pointer;
+      transition: border-color 0.14s, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.16s, opacity 0.16s;
+    }
+    .feed-card:hover {
+      border-color: var(--border-strong);
+      transform: translateY(-2px);
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.07);
+    }
+    .feed-card:active { transform: scale(0.982); }
+    .feed-card.active-cursor { border-color: var(--ink); }
+    .card-media {
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      background: var(--bg-subtle);
+      overflow: hidden;
+      border-bottom: 1px solid var(--border);
+    }
+    .card-media img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+      transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .feed-card:hover .card-media img { transform: scale(1.035); }
+    .card-body {
+      padding: 12px 14px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      flex: 1;
+    }
+    .card-body .entry-title {
+      font-size: 14.5px;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .card-body .entry-excerpt {
+      font-size: 12.5px;
+      margin-top: 0;
+      -webkit-line-clamp: 3;
+    }
+    .feed-card.text-card {
+      background: var(--bg-subtle);
+      min-height: 230px;
+    }
+    .feed-card.text-card .card-body {
+      padding: 18px 18px 16px;
+      gap: 9px;
+    }
+    .feed-card.text-card .entry-title {
+      font-size: 16px;
+      line-height: 1.44;
+      -webkit-line-clamp: 3;
+    }
+    .feed-card.text-card .entry-excerpt {
+      font-size: 13px;
+      line-height: 1.65;
+      -webkit-line-clamp: 6;
+    }
+
+    /* Stream Mode 3: Inline Expanded Feed (Read Telegram / Deals / News without clicking in) */
+    .stream-expanded {
+      border-top: 1px solid var(--border);
+    }
+    .exp-item {
+      padding: 22px 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .exp-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 8px;
+    }
+    .exp-title {
+      font-size: 18px;
+      font-weight: 680;
+      line-height: 1.38;
+      letter-spacing: -0.02em;
+      margin: 0 0 10px;
+      cursor: pointer;
+    }
+    .exp-title:hover { text-decoration: underline; text-underline-offset: 4px; }
+    .exp-content {
+      font-family: var(--reader-font);
+      font-size: 15px;
+      line-height: 1.75;
+      color: var(--ink-secondary);
+      max-height: 460px;
+      overflow: hidden;
+      position: relative;
+    }
+    .exp-content.clipped::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 64px;
+      background: linear-gradient(transparent, var(--bg));
+      pointer-events: none;
+    }
+    .exp-content img {
+      max-width: 100%;
+      max-height: 360px;
+      width: auto;
+      height: auto;
+      border-radius: 9px;
+      margin: 8px 0;
+      display: block;
+      cursor: zoom-in;
+    }
+    .exp-content p { margin: 0 0 0.8em; }
+    .exp-foot {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin-top: 12px;
+      font-size: 12.5px;
+      color: var(--ink-muted);
+    }
+
+    .load-more {
+      padding: 26px 0 8px;
+      text-align: center;
+    }
+
+    /* ---------------- Reading View ---------------- */
+
+    .reader-wrap {
+      max-width: 680px;
+      margin: 0 auto;
+    }
+
+    .reader-nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 30px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .back-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 13.5px;
+      color: var(--ink-muted);
+      transition: color 0.12s;
+    }
+    .back-btn:hover { color: var(--ink); }
+
+    .reader-tools {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+    }
+    .tool-text-btn {
+      padding: 4px 8px;
+      border-radius: 6px;
+      font-size: 12px;
+      color: var(--ink-secondary);
+      transition: background 0.12s, color 0.12s;
+    }
+    .tool-text-btn:hover { background: var(--bg-hover); color: var(--ink); }
+    .tool-text-btn.active { color: var(--ink); font-weight: 650; background: var(--bg-hover); }
+
+    .art-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--ink-muted);
+      margin-bottom: 12px;
+    }
+    .art-meta strong { color: var(--ink-secondary); font-weight: 600; }
+
+    .art-title {
+      font-family: var(--reader-font);
+      font-size: clamp(24px, 3.2vw, 31px);
+      font-weight: 750;
+      line-height: 1.3;
+      letter-spacing: -0.028em;
+      margin: 0 0 22px;
+      color: var(--ink);
+    }
+    .art-title a { text-decoration: none; }
+    .art-title a:hover { text-decoration: underline; text-underline-offset: 5px; }
+
+    .art-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 28px;
+    }
+
+    .pill-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 500;
+      border: 1px solid var(--border-strong);
+      background: var(--bg);
+      color: var(--ink-secondary);
+      transition: all 0.14s cubic-bezier(0.22, 1, 0.36, 1);
+      text-decoration: none;
+    }
+    .pill-btn:hover { border-color: var(--ink); color: var(--ink); }
+    .pill-btn:active { transform: scale(0.95); }
+    .pill-btn.primary-filled {
+      background: var(--pill-bg);
+      border-color: var(--pill-bg);
+      color: var(--pill-fg);
+    }
+    .pill-btn.primary-filled:hover { opacity: 0.9; }
+
+    /* Prose */
+    .prose {
+      font-family: var(--reader-font);
+      font-size: var(--reader-size);
+      line-height: 1.88;
+      color: var(--ink);
+      word-break: break-word;
+    }
+    .prose p { margin: 0 0 1.15em; }
+    .prose h1, .prose h2, .prose h3, .prose h4 {
+      line-height: 1.35;
+      letter-spacing: -0.02em;
+      margin: 1.7em 0 0.65em;
+      font-weight: 700;
+    }
+    .prose h2 { font-size: 1.32em; }
+    .prose h3 { font-size: 1.15em; }
+    .prose a {
+      color: var(--ink);
+      text-decoration: underline;
+      text-decoration-color: var(--border-strong);
+      text-underline-offset: 4px;
+      transition: text-decoration-color 0.14s;
+    }
+    .prose a:hover { text-decoration-color: var(--ink); }
+    .prose img, .prose video {
+      max-width: 100%;
+      height: auto;
+      border-radius: 10px;
+      margin: 18px 0;
+      display: block;
+    }
+    .prose img { cursor: zoom-in; }
+    .prose blockquote {
+      margin: 1.3em 0;
+      padding: 4px 0 4px 18px;
+      border-left: 2px solid var(--border-strong);
+      color: var(--ink-secondary);
+    }
+    .prose pre {
+      background: var(--code-bg);
+      padding: 16px 18px;
+      border-radius: 10px;
+      overflow-x: auto;
+      font-family: var(--font-mono);
+      font-size: 0.85em;
+      line-height: 1.6;
+      border: 1px solid var(--border);
+      margin: 1.3em 0;
+    }
+    .prose code {
+      font-family: var(--font-mono);
+      font-size: 0.86em;
+      background: var(--code-bg);
+      padding: 2px 5px;
+      border-radius: 4px;
+    }
+    .prose pre code { background: transparent; padding: 0; }
+    .prose ul, .prose ol { padding-left: 1.5em; margin: 0 0 1.15em; }
+    .prose li { margin-bottom: 0.35em; }
+    .prose table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 1.3em 0;
+      font-size: 0.9em;
+      display: block;
+      overflow-x: auto;
+    }
+    .prose th, .prose td {
+      border-bottom: 1px solid var(--border);
+      padding: 9px 12px;
+      text-align: left;
+    }
+    .prose th { font-weight: 650; border-bottom-color: var(--border-strong); }
+    .prose hr { border: none; border-top: 1px solid var(--border); margin: 28px 0; }
+
+    .reader-pager {
+      margin-top: 48px;
+      padding-top: 22px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      gap: 20px;
+    }
+    .pager-btn {
+      max-width: 46%;
+      text-align: left;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .pager-btn.next { text-align: right; margin-left: auto; align-items: flex-end; }
+    .pager-lbl { font-size: 12px; color: var(--ink-muted); }
+    .pager-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--ink-secondary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 100%;
+    }
+    .pager-btn:hover .pager-title { color: var(--ink); }
+
+    /* ---------------- Empty State ---------------- */
+
+    .empty-zen {
+      padding: 72px 16px;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+    .empty-zen-title {
+      font-size: 18px;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+    }
+    .empty-zen-desc {
+      max-width: 400px;
+      font-size: 13.5px;
+      color: var(--ink-muted);
+      line-height: 1.65;
+    }
+    .empty-zen-actions {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      justify-content: center;
+      margin-top: 8px;
+    }
+
+    /* ---------------- Buttons & Form Controls ---------------- */
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 7px 14px;
+      border-radius: 9px;
+      font-size: 13px;
+      font-weight: 550;
+      border: 1px solid var(--border-strong);
+      background: var(--bg);
+      color: var(--ink);
+      transition: all 0.14s;
+      white-space: nowrap;
+    }
+    .btn:hover { background: var(--bg-hover); }
+    .btn:active { transform: scale(0.965); }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+    .btn-primary {
+      background: var(--pill-bg);
+      border-color: var(--pill-bg);
+      color: var(--pill-fg);
+    }
+    .btn-primary:hover { opacity: 0.88; background: var(--pill-bg); }
+    .btn-danger {
+      color: var(--danger);
+      border-color: var(--danger-bg);
+      background: var(--danger-bg);
+    }
+    .btn-sm { padding: 5px 11px; font-size: 12.5px; border-radius: 8px; }
+
+    /* ---------------- Feeds Drawer (Slide-over from left) ---------------- */
+
+    .drawer-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.28);
+      backdrop-filter: blur(2px);
+      z-index: 80;
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transition: opacity 0.2s ease, visibility 0.2s ease;
+    }
+    .drawer-backdrop.open {
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
+    }
+
+    .drawer {
+      position: fixed;
+      top: 0;
+      left: 0;
+      bottom: 0;
+      width: min(340px, 90vw);
+      background: var(--bg-elevated);
+      border-right: 1px solid var(--border);
+      box-shadow: var(--shadow);
+      z-index: 85;
+      display: flex;
+      flex-direction: column;
+      transform: translateX(-102%);
+      transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: transform;
+    }
+    .drawer.open { transform: translateX(0); }
+
+    .drawer-head {
+      padding: 16px 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .drawer-title { font-size: 15px; font-weight: 700; letter-spacing: -0.02em; }
+
+    .drawer-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px 10px;
+    }
+
+    .drawer-foot {
+      padding: 12px 14px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .cat-block { margin-bottom: 14px; }
+    .cat-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 4px 10px;
+      font-size: 11.5px;
+      font-weight: 650;
+      color: var(--ink-muted);
+      letter-spacing: 0.03em;
+      cursor: pointer;
+      border-radius: 6px;
+    }
+    .cat-head:hover { background: var(--bg-hover); color: var(--ink); }
+
+    .feed-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 10px;
+      border-radius: 8px;
+      font-size: 13.5px;
+      color: var(--ink-secondary);
+      cursor: pointer;
+      position: relative;
+    }
+    .feed-item:hover { background: var(--bg-hover); color: var(--ink); }
+    .feed-item.active { background: var(--bg-hover); color: var(--ink); font-weight: 600; }
+    .feed-info {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+    .feed-name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .feed-err-msg {
+      font-size: 11px;
+      color: var(--danger);
+      opacity: 0.85;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      line-height: 1.3;
+    }
+    .feed-err {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--danger);
+      flex-shrink: 0;
+    }
+    .feed-star-flag {
+      color: var(--star);
+      display: inline-flex;
+      flex-shrink: 0;
+    }
+    .feed-unread {
+      font-size: 11.5px;
+      color: var(--ink-muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .feed-item-ops {
+      display: none;
+      gap: 2px;
+    }
+    .feed-item:hover .feed-item-ops { display: flex; }
+    .feed-item:hover .feed-unread { display: none; }
+
+    /* ---------------- Modal ---------------- */
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.36);
+      backdrop-filter: blur(3px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 100;
+      padding: 16px;
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transition: opacity 0.18s ease, visibility 0.18s ease;
+    }
+    .modal-backdrop.open {
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
+    }
+
+    .modal {
+      width: 100%;
+      max-width: 500px;
+      max-height: 88vh;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      transform: scale(0.965) translateY(8px);
+      transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: transform;
+    }
+    .modal-backdrop.open .modal { transform: scale(1) translateY(0); }
+    .modal-head {
+      padding: 15px 20px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-weight: 700;
+      font-size: 15px;
+      letter-spacing: -0.02em;
+    }
+    .modal-body {
+      padding: 18px 20px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 15px;
+    }
+    .modal-foot {
+      padding: 12px 20px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .field { display: flex; flex-direction: column; gap: 6px; }
+    .field label {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--ink-secondary);
+    }
+    .field input, .field select, .field textarea {
+      width: 100%;
+      padding: 8px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg);
+      font-size: 13.5px;
+      outline: none;
+      transition: border-color 0.14s;
+    }
+    .field input:focus, .field select:focus, .field textarea:focus { border-color: var(--ink); }
+    .field-hint { font-size: 12px; color: var(--ink-muted); line-height: 1.5; }
+    .field-check {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--ink-secondary);
+      cursor: pointer;
+    }
+    .field-check input { width: auto; }
+
+    .callout {
+      padding: 11px 14px;
+      border-radius: 10px;
+      font-size: 12.5px;
+      line-height: 1.55;
+      border: 1px solid var(--border);
+      background: var(--bg-subtle);
+      color: var(--ink-secondary);
+    }
+    .callout.ok { background: var(--ok-bg); border-color: transparent; color: var(--ok); }
+    .callout.warn { background: var(--star-bg); border-color: transparent; color: var(--star); }
+
+    .kbd-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px 18px;
+      font-size: 13px;
+    }
+    .kbd-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      color: var(--ink-secondary);
+    }
+    kbd {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      padding: 2px 7px;
+      border-radius: 5px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-subtle);
+      color: var(--ink);
+    }
+
+    /* ---------------- Zen Image Lightbox ---------------- */
+
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      z-index: 160;
+      background: rgba(10, 10, 12, 0.88);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      cursor: zoom-out;
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transition: opacity 0.18s ease, visibility 0.18s ease;
+    }
+    .lightbox.open {
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
+    }
+    .lightbox img {
+      max-width: min(94vw, 1200px);
+      max-height: 84vh;
+      object-fit: contain;
+      border-radius: 10px;
+      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55);
+      transform: scale(0.95);
+      transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+      cursor: default;
+    }
+    .lightbox.open img { transform: scale(1); }
+    .lightbox-bar {
+      margin-top: 14px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      color: rgba(255, 255, 255, 0.78);
+      font-size: 12.5px;
+    }
+    .lightbox-bar a {
+      color: #ffffff;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+
+    /* ---------------- Toast ---------------- */
+
+    .toast-host {
+      position: fixed;
+      left: 50%;
+      bottom: 22px;
+      transform: translateX(-50%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      z-index: 200;
+      pointer-events: none;
+    }
+    .toast {
+      padding: 9px 16px;
+      border-radius: 999px;
+      background: var(--pill-bg);
+      color: var(--pill-fg);
+      font-size: 13px;
+      font-weight: 500;
+      box-shadow: var(--shadow);
+      max-width: 90vw;
+      pointer-events: auto;
+      animation: fadeUp 0.16s ease;
+    }
+    .toast.err { background: var(--danger); color: #fff; }
+    .toast.ok { background: var(--ok); color: #fff; }
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* ---------------- Mobile Responsive ---------------- */
+
+    @media (max-width: 640px) {
+      .topbar-inner { padding: 0 14px; gap: 10px; }
+      .nav-links { gap: 14px; }
+      .main-shell { padding: 22px 16px 76px; }
+      .entry-row { gap: 12px; padding: 14px 4px; margin: 0 -4px; }
+      .entry-thumb-wrap { width: 78px; height: 64px; }
+      .row-quick-actions { display: none; }
+      .reader-pager { flex-direction: column; }
+      .pager-btn { max-width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <!-- Strict Login Gate (Blocks entry until authenticated with Continuum) -->
+  <section class="auth-gate" id="authGate">
+    <div class="auth-box" id="authLoadingBox" hidden>
+      <div class="auth-brand">Continuum<span class="brand-dot">.</span></div>
+      <div class="auth-loading">
+        <span class="icon-btn spin" id="authSpinner" style="width:20px;height:20px;pointer-events:none;"></span>
+        <span id="authLoadingText">正在验证 Continuum 会话…</span>
+      </div>
+    </div>
+
+    <div class="auth-box" id="authFormBox">
+      <div>
+        <div class="auth-brand">Continuum<span class="brand-dot">.</span></div>
+        <div class="auth-sub" id="authSubtitle">极简个人 RSS 阅读流</div>
+      </div>
+
+      <div class="auth-err" id="authError" hidden></div>
+
+      <button class="auth-primary-btn" id="gateOAuthBtn">
+        <span id="gateLockIcon"></span>
+        <span>使用 Continuum Passkey 登录</span>
+      </button>
+
+      <div class="auth-foot">
+        <span>OAuth 2.1 · PKCE · DPoP</span>
+        <button class="text-action" id="gateThemeBtn">切换深浅色</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Authenticated App Shell (Hidden until Continuum session is verified) -->
+  <div id="appShell" hidden>
+  <!-- Sticky Minimal Top Bar -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <button class="brand" id="btnHome">Continuum<span class="brand-dot">.</span></button>
+
+      <nav class="nav-links" id="topNav"></nav>
+
+      <div class="top-actions">
+        <button class="icon-btn" id="btnSearchToggle" title="搜索 (/)"></button>
+        <button class="icon-btn" id="btnRefresh" title="刷新订阅 (r)"></button>
+        <button class="icon-btn" id="btnTheme" title="切换深浅色"></button>
+        <button class="icon-btn" id="btnShortcuts" title="快捷键 (?)"></button>
+        <button class="icon-btn" id="btnLogout" title="退出登录"></button>
+      </div>
+    </div>
+    <div class="progress-rail"><div class="progress-fill" id="progressFill"></div></div>
+  </header>
+
+  <!-- Centered Main Content (Stream OR Full-Screen Zen Reader) -->
+  <main class="main-shell">
+    <!-- View 1: Single-Column Stream -->
+    <section id="streamView">
+      <div class="stream-head">
+        <div class="stream-title-group">
+          <h1 class="stream-title" id="streamTitle">未读流</h1>
+          <span class="stream-sub" id="streamCount"></span>
+        </div>
+        <div class="stream-controls" id="streamControls"></div>
+      </div>
+
+      <div class="search-strip" id="searchStrip" hidden>
+        <span id="searchIconSlot" style="color:var(--ink-muted)"></span>
+        <input type="search" id="searchInput" placeholder="搜索标题、摘要或来源…" />
+        <button class="text-action" id="btnClearSearch">清除</button>
+      </div>
+
+      <div id="streamList"></div>
+    </section>
+
+    <!-- View 2: Distraction-Free Centered Reader -->
+    <article class="reader-wrap" id="readerView" hidden></article>
+  </main>
+
+  <!-- Feeds Drawer -->
+  <div class="drawer-backdrop" id="drawerBackdrop"></div>
+  <aside class="drawer" id="feedsDrawer" aria-label="订阅源管理">
+    <div class="drawer-head">
+      <span class="drawer-title">订阅源</span>
+      <button class="icon-btn" id="btnCloseDrawer" aria-label="关闭"></button>
+    </div>
+    <div class="drawer-body" id="drawerBody"></div>
+    <div class="drawer-foot">
+      <button class="btn btn-sm btn-primary" id="btnAddFeed">添加订阅</button>
+      <button class="btn btn-sm" id="btnImportOpml">导入 OPML</button>
+      <button class="btn btn-sm" id="btnExportOpml">导出</button>
+      <input type="file" id="opmlFileInput" accept=".opml,.xml,text/xml,application/xml" hidden />
+    </div>
+  </aside>
+  </div>
+
+  <!-- Modal -->
+  <div class="modal-backdrop" id="modalBackdrop">
+    <div class="modal" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <span id="modalTitle"></span>
+        <button class="icon-btn" id="modalClose" aria-label="关闭"></button>
+      </div>
+      <div class="modal-body" id="modalBody"></div>
+      <div class="modal-foot" id="modalFoot"></div>
+    </div>
+  </div>
+
+  <!-- Zen Image Lightbox -->
+  <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="图片预览">
+    <img id="lightboxImg" alt="" referrerpolicy="no-referrer" />
+    <div class="lightbox-bar">
+      <span id="lightboxAlt"></span>
+      <a id="lightboxOrigin" href="#" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">新标签查看原图</a>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div class="toast-host" id="toastHost"></div>
+
+  <script type="module">
+    /* =========================================================================
+     * Continuum RSS — Zen Minimalist Single-File Reader (Zero Custom Backend)
+     *
+     * Continuum (untouched) holds source of truth:
+     *   • reading/category (catalog)
+     *   • reading/feed     (catalog, references category)
+     *   • reading/bookmark (fact, references feed + evidence_refs blob)
+     *   • /v1/blobs        (sanitized HTML snapshot for bookmarked articles)
+     *   • /v1/kv/{appId}/read_state (mutable read watermarks, zero Vault bloat)
+     *   • /v1/kv/{appId}/prefs      (CORS proxy template + typography/theme)
+     *   • /v1/realtime?domains=reading (DPoP SSE sync)
+     * Browser IndexedDB holds ephemeral 90-day article cache.
+     * ========================================================================= */
+
+    const CONTINUUM_URL = "https://continuum.211091.xyz";
+    const CONTINUUM_APP_ID = "rss";
+    const CORS_PROXY_TEMPLATE = ""; // 按需填入 Cloudflare Worker /proxy 模板
+    const DOMAIN = "reading";
+    const IDB_NAME = "continuum_rss_cache_v1";
+    const IDB_VERSION = 1;
+    const LOCAL_STATE_KEY = "continuum_rss_local_state_v1";
+    const MAX_CACHE_DAYS = 90;
+    const PAGE_SIZE = 60;
+
+    const SAMPLE_STARTER_FEEDS = [
+      { category: "资讯", name: "透明日报", feed_url: "https://daily.xlab.app/atom.xml", site_url: "https://daily.xlab.app" },
+      { category: "资讯", name: "潮流周刊", feed_url: "https://weekly.tw93.fun/rss.xml", site_url: "https://weekly.tw93.fun" },
+    ];
+
+    /* ---------------- Crisp Inline SVG Icons ---------------- */
+
+    const IC = {
+      search: `<svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7.5"/><line x1="20.5" y1="20.5" x2="16.4" y2="16.4"/></svg>`,
+      refresh: `<svg class="ic" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>`,
+      sun: `<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`,
+      moon: `<svg class="ic" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`,
+      star: `<svg class="ic ic-sm" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>`,
+      starFill: `<svg class="ic ic-sm ic-fill" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>`,
+      back: `<svg class="ic ic-sm" viewBox="0 0 24 24"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>`,
+      external: `<svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>`,
+      check: `<svg class="ic ic-sm" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>`,
+      circle: `<svg class="ic ic-sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/></svg>`,
+      x: `<svg class="ic" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`,
+      chevronDown: `<svg class="ic ic-xs" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>`,
+      chevronLeft: `<svg class="ic ic-sm" viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></svg>`,
+      chevronRight: `<svg class="ic ic-sm" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg>`,
+      edit: `<svg class="ic ic-xs" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>`,
+      lock: `<svg class="ic ic-sm" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>`,
+      logout: `<svg class="ic" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>`,
+      viewList: `<svg class="ic ic-sm" viewBox="0 0 24 24"><line x1="4" y1="6" x2="14" y2="6"/><line x1="4" y1="12" x2="14" y2="12"/><line x1="4" y1="18" x2="11" y2="18"/><rect x="16" y="5" width="5" height="5" rx="1"/><rect x="16" y="14" width="5" height="5" rx="1"/></svg>`,
+      viewGrid: `<svg class="ic ic-sm" viewBox="0 0 24 24"><rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5"/></svg>`,
+      viewExpand: `<svg class="ic ic-sm" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="7" rx="1.5"/><rect x="4" y="14" width="16" height="7" rx="1.5"/></svg>`,
+      kbd: `<svg class="ic" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="6" y1="10" x2="6.01" y2="10"/><line x1="10" y1="10" x2="10.01" y2="10"/><line x1="14" y1="10" x2="14.01" y2="10"/><line x1="18" y1="10" x2="18.01" y2="10"/><line x1="8" y1="15" x2="16" y2="15"/></svg>`,
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    /* ---------------- Utilities ---------------- */
+
+    function escapeHtml(str = "") {
+      return String(str)
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;")
+        .replaceAll("'", "&#39;");
+    }
+
+    async function sha256Hex(text) {
+      const bytes = new TextEncoder().encode(String(text));
+      if (globalThis.crypto?.subtle) {
+        const buf = await crypto.subtle.digest("SHA-256", bytes);
+        return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+      }
+      let h1 = 0x811c9dc5n, h2 = 0xcbf29ce484222325n;
+      for (const b of bytes) {
+        h1 ^= BigInt(b);
+        h1 = (h1 * 0x01000193n) & 0xffffffffn;
+        h2 ^= BigInt(b);
+        h2 = (h2 * 0x100000001b3n) & 0xffffffffffffffffn;
+      }
+      return h2.toString(16).padStart(16, "0") + h1.toString(16).padStart(8, "0");
+    }
+
+    function slugHash(input) {
+      let h = 2166136261;
+      const s = String(input);
+      for (let i = 0; i < s.length; i++) {
+        h ^= s.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      return (h >>> 0).toString(16).padStart(8, "0");
+    }
+
+    function normalizeUrl(raw) { return String(raw || "").trim(); }
+
+    function resolveRelUrl(raw, base) {
+      if (!raw) return "";
+      const trimmed = raw.trim();
+      if (/^(javascript|vbscript|data):/i.test(trimmed)) return "";
+      try { return new URL(trimmed, base || undefined).toString(); } catch { return trimmed; }
+    }
+
+    function parseDateMs(raw) {
+      if (!raw) return 0;
+      const ms = Date.parse(String(raw).trim());
+      return Number.isFinite(ms) ? ms : 0;
+    }
+
+    function formatRelTime(ts) {
+      if (!ts) return "";
+      const diff = Date.now() - ts;
+      if (diff < 60_000) return "刚刚";
+      if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
+      if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`;
+      if (diff < 86_400_000 * 7) return `${Math.floor(diff / 86_400_000)} 天前`;
+      const d = new Date(ts);
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, "0");
+      const day = String(d.getDate()).padStart(2, "0");
+      return y === new Date().getFullYear() ? `${m}-${day}` : `${y}-${m}-${day}`;
+    }
+
+    function formatFullTime(ts) {
+      if (!ts) return "";
+      return new Date(ts).toLocaleString("zh-CN", {
+        year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit",
+      });
+    }
+
+    function stripHtmlToText(html = "") {
+      if (!html) return "";
+      const doc = new DOMParser().parseFromString(String(html), "text/html");
+      return (doc.body?.textContent || "").replace(/\s+/g, " ").trim();
+    }
+
+    function countWords(text = "") {
+      const clean = text.trim();
+      if (!clean) return 0;
+      const cjk = (clean.match(/[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/g) || []).length;
+      const latin = (clean.replace(/[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/g, " ").match(/[A-Za-z0-9_]+/g) || []).length;
+      return cjk + latin;
+    }
+
+    function sanitizeArticleHtml(rawHtml = "", baseUrl = "") {
+      const doc = new DOMParser().parseFromString(String(rawHtml || ""), "text/html");
+      for (const sel of ["script", "style", "iframe", "object", "embed", "form", "input", "button", "textarea", "select", "meta", "link", "base", "noscript"]) {
+        doc.querySelectorAll(sel).forEach((el) => el.remove());
+      }
+      const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_ELEMENT);
+      const nodes = [];
+      while (walker.nextNode()) nodes.push(walker.currentNode);
+
+      for (const el of nodes) {
+        for (const attr of [...el.attributes]) {
+          const name = attr.name.toLowerCase();
+          const val = attr.value || "";
+          if (name.startsWith("on") || name === "srcdoc" || name === "style" || name === "class" || name === "id") {
+            el.removeAttribute(attr.name);
+            continue;
+          }
+          if ((name === "href" || name === "src") && /^\s*(javascript|vbscript):/i.test(val)) {
+            el.removeAttribute(attr.name);
+          }
+        }
+        const tag = el.tagName.toLowerCase();
+        if (tag === "a") {
+          const href = resolveRelUrl(el.getAttribute("href"), baseUrl);
+          if (href) {
+            el.setAttribute("href", href);
+            el.setAttribute("target", "_blank");
+            el.setAttribute("rel", "noopener noreferrer");
+          } else {
+            el.removeAttribute("href");
+          }
+        } else if (tag === "img") {
+          const rawSrc = el.getAttribute("data-original") || el.getAttribute("data-src") || el.getAttribute("data-actualsrc") || el.getAttribute("src") || "";
+          const src = resolveRelUrl(rawSrc, baseUrl);
+          if (src) {
+            el.setAttribute("src", src);
+            el.setAttribute("loading", "lazy");
+            el.setAttribute("referrerpolicy", "no-referrer");
+          } else {
+            el.remove();
+          }
+          el.removeAttribute("width");
+          el.removeAttribute("height");
+          el.removeAttribute("srcset");
+        }
+      }
+      return doc.body.innerHTML;
+    }
+
+    function toast(msg, kind = "") {
+      const el = document.createElement("div");
+      el.className = `toast ${kind}`;
+      el.textContent = msg;
+      $("toastHost").appendChild(el);
+      setTimeout(() => el.remove(), 3000);
+    }
+
+    /* ---------------- IndexedDB Article Cache ---------------- */
+
+    class LocalEntryCache {
+      constructor() { this._dbPromise = null; }
+      open() {
+        if (!this._dbPromise) {
+          this._dbPromise = new Promise((resolve, reject) => {
+            const req = indexedDB.open(IDB_NAME, IDB_VERSION);
+            req.onupgradeneeded = () => {
+              const db = req.result;
+              if (!db.objectStoreNames.contains("entries")) {
+                const store = db.createObjectStore("entries", { keyPath: "entryKey" });
+                store.createIndex("feedKey", "feedKey", { unique: false });
+                store.createIndex("publishedTs", "publishedTs", { unique: false });
+              }
+              if (!db.objectStoreNames.contains("feedMeta")) {
+                db.createObjectStore("feedMeta", { keyPath: "feedKey" });
+              }
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => reject(req.error);
+          });
+        }
+        return this._dbPromise;
+      }
+      async getAllEntries() {
+        const db = await this.open();
+        return new Promise((resolve, reject) => {
+          const req = db.transaction("entries", "readonly").objectStore("entries").getAll();
+          req.onsuccess = () => resolve(req.result || []);
+          req.onerror = () => reject(req.error);
+        });
+      }
+      async putEntries(items) {
+        if (!items.length) return;
+        const db = await this.open();
+        return new Promise((resolve, reject) => {
+          const tx = db.transaction("entries", "readwrite");
+          const store = tx.objectStore("entries");
+          for (const item of items) store.put(item);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+      }
+      async getEntriesByFeed(feedKey) {
+        const db = await this.open();
+        return new Promise((resolve, reject) => {
+          const req = db.transaction("entries", "readonly").objectStore("entries").index("feedKey").getAll(IDBKeyRange.only(feedKey));
+          req.onsuccess = () => resolve(req.result || []);
+          req.onerror = () => reject(req.error);
+        });
+      }
+      async deleteEntriesByFeed(feedKey) {
+        const db = await this.open();
+        return new Promise((resolve, reject) => {
+          const tx = db.transaction("entries", "readwrite");
+          const req = tx.objectStore("entries").index("feedKey").openCursor(IDBKeyRange.only(feedKey));
+          req.onsuccess = () => {
+            const c = req.result;
+            if (c) { c.delete(); c.continue(); }
+          };
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+      }
+      async pruneOld(keepKeysSet, maxAgeDays = MAX_CACHE_DAYS) {
+        const cutoff = Date.now() - maxAgeDays * 86_400_000;
+        const db = await this.open();
+        return new Promise((resolve, reject) => {
+          const tx = db.transaction("entries", "readwrite");
+          const req = tx.objectStore("entries").openCursor();
+          req.onsuccess = () => {
+            const c = req.result;
+            if (!c) return;
+            if (c.value.publishedTs && c.value.publishedTs < cutoff && !keepKeysSet.has(c.value.entryKey)) c.delete();
+            c.continue();
+          };
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+      }
+      async getAllFeedMeta() {
+        const db = await this.open();
+        return new Promise((resolve, reject) => {
+          const req = db.transaction("feedMeta", "readonly").objectStore("feedMeta").getAll();
+          req.onsuccess = () => resolve(req.result || []);
+          req.onerror = () => reject(req.error);
+        });
+      }
+      async putFeedMeta(meta) {
+        const db = await this.open();
+        return new Promise((resolve, reject) => {
+          const tx = db.transaction("feedMeta", "readwrite");
+          tx.objectStore("feedMeta").put(meta);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+      }
+    }
+
+    /* ---------------- Feed Parser (RSS 2.0 / Atom / RDF / JSON Feed) ---------------- */
+
+    function decodeFeedBytes(buf, contentType = "") {
+      const ctMatch = contentType.match(/charset\s*=\s*["']?([^;"'\s]+)/i);
+      let charset = ctMatch ? ctMatch[1].toLowerCase() : "";
+      if (!charset) {
+        const head = new TextDecoder("ascii", { fatal: false }).decode(buf.slice(0, 512));
+        const xmlMatch = head.match(/encoding\s*=\s*["']([^"']+)["']/i);
+        if (xmlMatch) charset = xmlMatch[1].toLowerCase();
+      }
+      try { return new TextDecoder(charset || "utf-8", { fatal: false }).decode(buf); }
+      catch { return new TextDecoder("utf-8", { fatal: false }).decode(buf); }
+    }
+
+    function firstText(node, selectors) {
+      for (const sel of selectors) {
+        const found = node.getElementsByTagName(sel)[0]
+          || (sel.includes(":") ? node.getElementsByTagNameNS("*", sel.split(":")[1])[0] : null);
+        if (found && found.textContent?.trim()) return found.textContent.trim();
+      }
+      return "";
+    }
+
+    function parseAtomLink(node, baseUrl) {
+      const links = [...node.getElementsByTagName("link")];
+      const alt = links.find((l) => (l.getAttribute("rel") || "alternate") === "alternate" && l.getAttribute("href"))
+        || links.find((l) => l.getAttribute("href"));
+      if (alt) return resolveRelUrl(alt.getAttribute("href"), baseUrl);
+      const textLink = links.find((l) => l.textContent?.trim());
+      return textLink ? resolveRelUrl(textLink.textContent.trim(), baseUrl) : "";
+    }
+
+    async function parseFeedDocument(rawText, feed) {
+      const trimmed = rawText.trim();
+      const baseUrl = feed.site_url || feed.feed_url;
+      const items = [];
+
+      if (trimmed.startsWith("{")) {
+        const json = JSON.parse(trimmed);
+        const site = json.home_page_url || baseUrl;
+        for (const it of (json.items || [])) {
+          const guid = String(it.id || it.url || it.external_url || it.title || "");
+          if (!guid) continue;
+          const html = it.content_html || (it.content_text ? `<p>${escapeHtml(it.content_text).replace(/\n/g, "<br/>")}</p>` : "") || (it.summary ? `<p>${escapeHtml(it.summary)}</p>` : "");
+          const publishedTs = parseDateMs(it.date_published || it.date_modified) || Date.now();
+          const link = resolveRelUrl(it.url || it.external_url || "", site);
+          const author = it.author?.name || (Array.isArray(it.authors) ? it.authors.map((a) => a.name).filter(Boolean).join(", ") : "");
+          items.push({ guid, title: it.title || "(无标题)", link, author, publishedTs, html });
+        }
+      } else {
+        const doc = new DOMParser().parseFromString(trimmed, "text/xml");
+        if (doc.querySelector("parsererror")) throw new Error("XML 解析失败（可能返回了 HTML 页）");
+        const rootName = doc.documentElement?.localName?.toLowerCase();
+
+        if (rootName === "feed") {
+          const site = parseAtomLink(doc.documentElement, baseUrl) || baseUrl;
+          for (const en of [...doc.getElementsByTagName("entry")]) {
+            const link = parseAtomLink(en, site);
+            const guid = firstText(en, ["id"]) || link || firstText(en, ["title"]);
+            if (!guid) continue;
+            const title = firstText(en, ["title"]) || "(无标题)";
+            const authorNode = en.getElementsByTagName("author")[0];
+            const author = authorNode ? firstText(authorNode, ["name"]) : "";
+            const publishedTs = parseDateMs(firstText(en, ["published", "updated", "dc:date"])) || Date.now();
+            const contentNode = en.getElementsByTagName("content")[0] || en.getElementsByTagName("summary")[0];
+            let html = contentNode ? contentNode.textContent || "" : "";
+            if (contentNode && (contentNode.getAttribute("type") || "text") === "text" && !/<[a-z][\s\S]*>/i.test(html)) {
+              html = `<p>${escapeHtml(html).replace(/\n{2,}/g, "</p><p>").replace(/\n/g, "<br/>")}</p>`;
+            }
+            items.push({ guid, title, link, author, publishedTs, html });
+          }
+        } else {
+          const channel = doc.getElementsByTagName("channel")[0] || doc.documentElement;
+          const site = firstText(channel, ["link"]) || baseUrl;
+          for (const it of [...doc.getElementsByTagName("item")]) {
+            const link = resolveRelUrl(firstText(it, ["link"]), site);
+            const guid = firstText(it, ["guid"]) || link || firstText(it, ["title"]);
+            if (!guid) continue;
+            const title = firstText(it, ["title"]) || "(无标题)";
+            const author = firstText(it, ["dc:creator", "creator", "author"]);
+            const publishedTs = parseDateMs(firstText(it, ["pubDate", "dc:date", "date", "published"])) || Date.now();
+            const html = firstText(it, ["content:encoded", "encoded", "description", "summary"]);
+            items.push({ guid, title, link, author, publishedTs, html });
+          }
+        }
+      }
+
+      const seenKeys = new Set();
+      const normalized = [];
+      for (const raw of items) {
+        const stableId = String(raw.guid || raw.link || raw.title || "").trim();
+        if (!stableId) continue;
+        const entryHash = (await sha256Hex(`${feed.feed_url}|${stableId}`)).slice(0, 24);
+        const entryKey = `entry:${entryHash}`;
+        if (seenKeys.has(entryKey)) continue;
+        seenKeys.add(entryKey);
+
+        const sanitizedHtml = sanitizeArticleHtml(raw.html, raw.link || baseUrl);
+        const plainText = stripHtmlToText(sanitizedHtml);
+        normalized.push({
+          entryKey,
+          feedKey: feed.local_id,
+          feedEntityId: feed.entity_id || null,
+          feedName: feed.name,
+          categoryName: feed.categoryName || "未分类",
+          guid: stableId,
+          title: stripHtmlToText(raw.title) || "(无标题)",
+          link: raw.link,
+          author: raw.author || "",
+          publishedTs: raw.publishedTs,
+          publishedIso: new Date(raw.publishedTs).toISOString(),
+          excerpt: plainText.slice(0, 320),
+          wordCount: countWords(plainText),
+          html: sanitizedHtml,
+          fetchedAt: Date.now(),
+        });
+      }
+      return normalized;
+    }
+
+    /* ---------------- Continuum OAuth 2.1 + DPoP Adapter (Direct to opi) ---------------- */
+
+    class ContinuumAdapter {
+      constructor() {
+        this.baseUrl = CONTINUUM_URL;
+        this.clientId = CONTINUUM_APP_ID;
+        this.sdkClient = null;
+        this.unsubRealtime = null;
+      }
+      isRemote() {
+        return Boolean(this.sdkClient?.isAuthenticated());
+      }
+      async initSdk() {
+        if (this.sdkClient) return this.sdkClient;
+        const mod = await import(`${this.baseUrl}/sdk/continuum.js`);
+        const ContinuumClient = mod.ContinuumClient || mod.default;
+        this.sdkClient = new ContinuumClient({
+          baseUrl: this.baseUrl,
+          clientId: this.clientId,
+          authMode: "oauth",
+          redirectUri: `${window.location.origin}${window.location.pathname}`,
+          scope: "records:read records:write kv blobs search",
+          persist: globalThis.navigator?.locks ? "local" : "session",
+          onSessionExpired: () => {
+            showAuthGate("Continuum 登录已过期，请重新登录。");
+          },
+        });
+        return this.sdkClient;
+      }
+      async verifySession() {
+        await this.sdkClient.status();
+        return true;
+      }
+      async bootstrapAuth() {
+        const client = await this.initSdk();
+        if (client.isCallback()) {
+          await client.handleCallback();
+          return true;
+        }
+        return client.isAuthenticated();
+      }
+      async startOAuthLogin() {
+        if (!window.location.protocol.startsWith("http")) {
+          throw new Error("Continuum Passkey / OAuth 2.1 登录需要通过 https:// 或 http://localhost 打开。");
+        }
+        const client = await this.initSdk();
+        await client.login();
+      }
+      async disconnect() {
+        if (this.unsubRealtime) { this.unsubRealtime(); this.unsubRealtime = null; }
+        if (this.sdkClient) await this.sdkClient.logout().catch(() => {});
+      }
+      async listAllRecords(kind, role) {
+        const all = [];
+        let offset = 0;
+        while (true) {
+          const res = await this.sdkClient.records.list({ domain: DOMAIN, kind, roles: role, limit: 500, offset });
+          all.push(...(res.records || []));
+          if (!res.has_more) break;
+          offset += 500;
+        }
+        return all;
+      }
+      createRecord(payload, idempotencyKey) {
+        return this.sdkClient.records.create(payload, { idempotencyKey });
+      }
+      updateRecord(entityId, payload) {
+        return this.sdkClient.records.update(entityId, payload);
+      }
+      deleteRecord(entityId) {
+        return this.sdkClient.records.delete(entityId);
+      }
+      async getKv(key) {
+        try {
+          const res = await this.sdkClient.kv.get(key);
+          return res?.value ?? null;
+        } catch (err) {
+          if (err?.status === 404) return null;
+          throw err;
+        }
+      }
+      setKv(key, value) {
+        return this.sdkClient.kv.set(key, value);
+      }
+      uploadHtmlBlob(html, filename = "article.html") {
+        const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+        return this.sdkClient.blobs.upload(blob, filename);
+      }
+      async fetchBlobText(blobId) {
+        const resp = await this.sdkClient.blobs.fetch(blobId);
+        if (!resp.ok) throw new Error(`离线快照加载失败 (${resp.status})`);
+        return resp.text();
+      }
+      subscribeRealtime(onEvent) {
+        if (this.unsubRealtime) { this.unsubRealtime(); this.unsubRealtime = null; }
+        if (this.sdkClient) {
+          this.unsubRealtime = this.sdkClient.realtime.subscribe({ domain: DOMAIN }, onEvent, () => {});
+        }
+      }
+    }
+
+    /* ---------------- State ---------------- */
+
+    const entryCache = new LocalEntryCache();
+    const continuum = new ContinuumAdapter();
+
+    const state = {
+      categories: [],
+      feeds: [],
+      bookmarks: new Map(),
+      archivedBookmarks: new Map(),
+      entries: [],
+      feedMeta: new Map(),
+      readState: { version: 1, updated_at: "", feeds: {} },
+      prefs: { theme: "light", fontSize: 16.5, serif: false, proxyTemplate: "", layout: "list" }, // list | grid | expanded
+      view: { type: "smart", id: "unread" }, // smart: unread|today|all|starred | cat | feed
+      onlyUnreadInFilter: false,
+      searchOpen: false,
+      searchQuery: "",
+      visibleLimit: PAGE_SIZE,
+      cursorIdx: -1,
+      readingEntryKey: null,
+      readingQueue: [],
+      savedScrollY: 0,
+      lastOpenedKey: null,
+      streamDirty: false,
+      refreshing: false,
+      autoArchiving: false,
+      syncing: false,
+      blobHtmlCache: new Map(),
+    };
+
+    let readStateFlushTimer = null;
+    let realtimeSyncTimer = null;
+    let expandedObserver = null;
+    let readerHistoryPushed = false;
+    let lastVisibilitySyncAt = Date.now();
+    const AUTO_REFRESH_INTERVAL_MS = 15 * 60 * 1000;
+    const VISIBILITY_SYNC_INTERVAL_MS = 3 * 60 * 1000;
+
+    /* ---------------- Persistence & Read Watermark ---------------- */
+
+    function saveLocalSnapshot() {
+      localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify({
+        categories: state.categories,
+        feeds: state.feeds,
+        bookmarks: [...state.bookmarks.entries()],
+        readState: state.readState,
+        prefs: state.prefs,
+      }));
+    }
+
+    function loadLocalSnapshot() {
+      try {
+        const snap = JSON.parse(localStorage.getItem(LOCAL_STATE_KEY) || "null");
+        if (!snap) return;
+        if (Array.isArray(snap.categories)) state.categories = snap.categories;
+        if (Array.isArray(snap.feeds)) state.feeds = snap.feeds;
+        if (Array.isArray(snap.bookmarks)) state.bookmarks = new Map(snap.bookmarks);
+        if (snap.readState?.feeds) state.readState = snap.readState;
+        if (snap.prefs) state.prefs = { ...state.prefs, ...snap.prefs };
+      } catch {}
+    }
+
+    function applyPrefs() {
+      const dark = state.prefs.theme === "dark";
+      document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+      document.documentElement.style.setProperty("--reader-size", `${state.prefs.fontSize || 16.5}px`);
+      document.documentElement.style.setProperty("--reader-font", state.prefs.serif ? "var(--font-serif)" : "var(--font-sans)");
+      $("btnTheme").innerHTML = dark ? IC.sun : IC.moon;
+    }
+
+    async function persistPrefs() {
+      saveLocalSnapshot();
+      applyPrefs();
+      if (continuum.isRemote()) {
+        continuum.setKv("prefs", state.prefs).catch(() => {});
+      }
+    }
+
+    function scheduleReadStateFlush() {
+      state.readState.updated_at = new Date().toISOString();
+      saveLocalSnapshot();
+      if (!continuum.isRemote()) return;
+      clearTimeout(readStateFlushTimer);
+      readStateFlushTimer = setTimeout(() => {
+        continuum.setKv("read_state", state.readState).catch(() => {});
+      }, 1500);
+    }
+
+    function shortEntryId(entryKey) {
+      return entryKey.startsWith("entry:") ? entryKey.slice(6, 18) : entryKey;
+    }
+
+    function mergeReadState(remote) {
+      if (!remote?.feeds) return;
+      const remoteNewer = (remote.updated_at || "") >= (state.readState.updated_at || "");
+      for (const [feedKey, rf] of Object.entries(remote.feeds)) {
+        const lf = state.readState.feeds[feedKey] || { watermark: 0, read: [], unread: [] };
+        const wm = Math.max(Number(lf.watermark || 0), Number(rf.watermark || 0));
+        const lRead = (lf.read || []).map(shortEntryId);
+        const rRead = (rf.read || []).map(shortEntryId);
+        const lUnread = (lf.unread || []).map(shortEntryId);
+        const rUnread = (rf.unread || []).map(shortEntryId);
+        const readSet = new Set([...lRead, ...rRead]);
+        const unreadSet = new Set([...rUnread, ...lUnread]);
+        if (remoteNewer) {
+          for (const k of rRead) unreadSet.delete(k);
+          for (const k of rUnread) readSet.delete(k);
+        } else {
+          for (const k of lRead) unreadSet.delete(k);
+          for (const k of lUnread) readSet.delete(k);
+        }
+        state.readState.feeds[feedKey] = {
+          watermark: wm,
+          read: [...readSet].slice(-800),
+          unread: [...unreadSet].slice(-200),
+        };
+      }
+    }
+
+    function isEntryRead(entry) {
+      const f = state.readState.feeds[entry.feedKey];
+      if (!f) return false;
+      const sid = shortEntryId(entry.entryKey);
+      if (f.unread?.includes(entry.entryKey) || f.unread?.includes(sid)) return false;
+      if (f.read?.includes(entry.entryKey) || f.read?.includes(sid)) return true;
+      return Boolean(f.watermark && entry.publishedTs <= f.watermark);
+    }
+
+    function setEntryRead(entry, read) {
+      const f = state.readState.feeds[entry.feedKey] || { watermark: 0, read: [], unread: [] };
+      const sid = shortEntryId(entry.entryKey);
+      const readSet = new Set((f.read || []).map(shortEntryId));
+      const unreadSet = new Set((f.unread || []).map(shortEntryId));
+      if (read) {
+        unreadSet.delete(sid);
+        readSet.add(sid);
+      } else {
+        readSet.delete(sid);
+        if (f.watermark && entry.publishedTs <= f.watermark) unreadSet.add(sid);
+      }
+      state.readState.feeds[entry.feedKey] = {
+        watermark: f.watermark || 0,
+        read: [...readSet].slice(-800),
+        unread: [...unreadSet].slice(-200),
+      };
+      scheduleReadStateFlush();
+    }
+
+    function markAllRead(entries) {
+      const byFeed = new Map();
+      for (const e of entries) {
+        let bucket = byFeed.get(e.feedKey);
+        if (!bucket) { bucket = { maxTs: 0, ids: [] }; byFeed.set(e.feedKey, bucket); }
+        if (e.publishedTs > bucket.maxTs) bucket.maxTs = e.publishedTs;
+        bucket.ids.push(shortEntryId(e.entryKey));
+      }
+      for (const [feedKey, bucket] of byFeed.entries()) {
+        const f = state.readState.feeds[feedKey] || { watermark: 0, read: [], unread: [] };
+        // Keep recent short IDs alongside watermark so feeds that emit dynamic pubDate=now() stay read across refreshes & devices
+        const readSet = new Set([...(f.read || []).map(shortEntryId), ...bucket.ids]);
+        state.readState.feeds[feedKey] = {
+          watermark: Math.max(f.watermark || 0, bucket.maxTs),
+          read: [...readSet].slice(-800),
+          unread: [],
+        };
+      }
+      scheduleReadStateFlush();
+    }
+
+    /* ---------------- Continuum CRUD & Sync ---------------- */
+
+    function getCategoryName(catRef) {
+      if (!catRef) return "未分类";
+      return state.categories.find((c) => c.entity_id === catRef)?.name || "未分类";
+    }
+
+    async function syncFromContinuum({ silent = false, throwOnError = false } = {}) {
+      if (!continuum.isRemote()) return;
+      state.syncing = true;
+      renderTopBar();
+      try {
+        const [cats, feeds, bms, remoteRead, remotePrefs] = await Promise.all([
+          continuum.listAllRecords("category", "catalog"),
+          continuum.listAllRecords("feed", "catalog"),
+          continuum.listAllRecords("bookmark", "fact"),
+          continuum.getKv("read_state").catch(() => null),
+          continuum.getKv("prefs").catch(() => null),
+        ]);
+
+        state.categories = cats.map((r) => ({
+          entity_id: r.entity_id,
+          local_id: `cat:${slugHash(r.data.name)}`,
+          name: r.data.name,
+          position: r.data.position ?? 0,
+        })).sort((a, b) => a.position - b.position || a.name.localeCompare(b.name, "zh-CN"));
+
+        const feedList = [];
+        for (const r of feeds) {
+          const urlHash = (await sha256Hex(r.data.feed_url)).slice(0, 16);
+          feedList.push({
+            entity_id: r.entity_id,
+            local_id: `feed:${urlHash}`,
+            name: r.data.name,
+            feed_url: r.data.feed_url,
+            site_url: r.data.site_url || "",
+            category_ref: r.data.category_ref || null,
+            active: r.data.active !== false,
+            use_proxy: Boolean(r.data.use_proxy),
+            favorite: Boolean(r.tags?.includes("favorite")),
+          });
+        }
+        state.feeds = feedList;
+
+        const bmMap = new Map();
+        const archivedMap = new Map();
+        for (const r of bms) {
+          const entryKey = r.tags?.find((t) => t.startsWith("ek:"))?.slice(3) || `bm:${r.entity_id}`;
+          const rec = {
+            entity_id: r.entity_id,
+            entryKey,
+            occurred_at: r.occurred_at,
+            tags: (r.tags || []).filter((t) => !t.startsWith("ek:")),
+            evidence_refs: r.evidence_refs || [],
+            data: r.data,
+          };
+          if (r.data?.status === "archived") {
+            archivedMap.set(entryKey, rec);
+          } else {
+            bmMap.set(entryKey, rec);
+          }
+        }
+        state.bookmarks = bmMap;
+        state.archivedBookmarks = archivedMap;
+
+        if (remoteRead) mergeReadState(remoteRead);
+        if (remotePrefs) state.prefs = { ...state.prefs, ...remotePrefs };
+        applyPrefs();
+        saveLocalSnapshot();
+        lastVisibilitySyncAt = Date.now();
+        continuum.subscribeRealtime((ev) => {
+          if (ev.domain !== DOMAIN || state.autoArchiving || state.refreshing) return;
+          clearTimeout(realtimeSyncTimer);
+          realtimeSyncTimer = setTimeout(() => {
+            if (!state.autoArchiving && !state.refreshing) syncFromContinuum({ silent: true });
+          }, 1200);
+        });
+        renderAll();
+        if (!silent) toast(`已同步 ${state.feeds.length} 个订阅源与 ${state.bookmarks.size} 篇收藏`, "ok");
+      } catch (err) {
+        if (throwOnError) throw err;
+        toast(`同步失败: ${err.message}`, "err");
+      } finally {
+        state.syncing = false;
+        renderTopBar();
+      }
+    }
+
+    async function ensureCategory(name) {
+      const clean = (name || "").trim() || "未分类";
+      const existing = state.categories.find((c) => c.name === clean);
+      if (existing) return existing;
+      const position = state.categories.length;
+      const localId = `cat:${slugHash(clean)}`;
+      if (continuum.isRemote()) {
+        const res = await continuum.createRecord({
+          domain: DOMAIN, kind: "category", role: "catalog", local_id: localId,
+          summary: `订阅分类: ${clean}`, data: { name: clean, position },
+        }, `create:${localId}`).catch(async (err) => {
+          if (err.status === 409) {
+            await syncFromContinuum({ silent: true });
+            return null;
+          }
+          throw err;
+        });
+        if (!res) {
+          const found = state.categories.find((c) => c.name === clean);
+          if (found) return found;
+          throw new Error(`无法定位分类「${clean}」`);
+        }
+        const cat = { entity_id: res.record.entity_id, local_id: localId, name: clean, position };
+        state.categories.push(cat);
+        saveLocalSnapshot();
+        return cat;
+      }
+      throw new Error("请先登录 Continuum");
+    }
+
+    function buildFeedTags(catName, favorite) {
+      const tags = [];
+      if (catName) tags.push(catName);
+      if (favorite) tags.push("favorite");
+      return tags;
+    }
+
+    async function upsertFeed({ name, feed_url, site_url = "", categoryName = "未分类", use_proxy = false, favorite = false, editingFeed = null }) {
+      const url = normalizeUrl(feed_url);
+      if (!url) throw new Error("请输入订阅源地址");
+      const cat = categoryName ? await ensureCategory(categoryName) : null;
+      const urlHash = (await sha256Hex(url)).slice(0, 16);
+      const localId = `feed:${urlHash}`;
+      const isFav = Boolean(favorite);
+      const data = {
+        name: (name || url).trim(),
+        feed_url: url,
+        site_url: normalizeUrl(site_url),
+        category_ref: cat ? cat.entity_id : null,
+        active: true,
+        use_proxy: Boolean(use_proxy),
+      };
+      const tags = buildFeedTags(cat?.name, isFav);
+
+      if (editingFeed) {
+        if (continuum.isRemote() && editingFeed.entity_id && !editingFeed.entity_id.startsWith("local_")) {
+          await continuum.updateRecord(editingFeed.entity_id, { summary: `RSS 订阅源: ${data.name}`, tags, data, merge: false });
+        }
+        Object.assign(editingFeed, data, { favorite: isFav });
+        saveLocalSnapshot();
+        return editingFeed;
+      }
+
+      const dup = state.feeds.find((f) => f.feed_url === url);
+      if (dup) return dup;
+
+      let entityId = `local_${localId}`;
+      if (continuum.isRemote()) {
+        try {
+          const res = await continuum.createRecord({
+            domain: DOMAIN, kind: "feed", role: "catalog", local_id: localId,
+            summary: `RSS 订阅源: ${data.name}`, tags, data,
+          }, `create:${localId}`);
+          entityId = res.record.entity_id;
+        } catch (err) {
+          if (err.status === 409) {
+            await syncFromContinuum({ silent: true });
+            return state.feeds.find((f) => f.feed_url === url);
+          }
+          throw err;
+        }
+      }
+      const feed = { entity_id: entityId, local_id: localId, favorite: isFav, ...data };
+      state.feeds.push(feed);
+      saveLocalSnapshot();
+      return feed;
+    }
+
+    async function autoArchiveFeed(feed, { fetchIfEmpty = false, silent = false } = {}) {
+      if (!feed?.favorite || !continuum.isRemote()) return 0;
+      let feedEntries = state.entries.filter((e) => e.feedKey === feed.local_id);
+      if (!feedEntries.length && fetchIfEmpty) {
+        try {
+          await fetchSingleFeed(feed);
+          state.entries = (await entryCache.getAllEntries()).sort((a, b) => b.publishedTs - a.publishedTs);
+          feedEntries = state.entries.filter((e) => e.feedKey === feed.local_id);
+        } catch {}
+      }
+      const pending = feedEntries.filter(
+        (e) => !state.bookmarks.has(e.entryKey) && !state.archivedBookmarks.has(e.entryKey)
+      );
+      if (!pending.length) {
+        if (!silent) toast(`「${feed.name}」已收藏，所有文章均已收录`, "ok");
+        return 0;
+      }
+      if (!silent) toast(`正在自动收录「${feed.name}」的 ${pending.length} 篇文章…`);
+
+      state.autoArchiving = true;
+      let archivedCount = 0;
+      try {
+        for (const entry of pending) {
+          try {
+            await saveBookmark(entry, { auto: true });
+            archivedCount++;
+            patchStreamItemDom(entry.entryKey);
+            renderTopBar();
+          } catch (err) {
+            console.warn("Auto-archive entry skipped:", entry.title, err);
+          }
+        }
+      } finally {
+        state.autoArchiving = false;
+      }
+      if (!silent && archivedCount > 0) {
+        toast(`已自动收录「${feed.name}」的 ${archivedCount} 篇文章至 Continuum`, "ok");
+      }
+      return archivedCount;
+    }
+
+    async function toggleFeedFavorite(feed, triggerEl = null) {
+      if (!feed) return;
+      const nextFav = !feed.favorite;
+      const prevFav = Boolean(feed.favorite);
+      feed.favorite = nextFav;
+      triggerPop(triggerEl);
+      renderFeedsDrawer();
+      if (state.view.type === "feed" && state.view.id === feed.local_id && !state.readingEntryKey) {
+        renderStream();
+      }
+      saveLocalSnapshot();
+
+      try {
+        const catName = getCategoryName(feed.category_ref);
+        const tags = buildFeedTags(catName === "未分类" ? "" : catName, nextFav);
+        const data = {
+          name: feed.name,
+          feed_url: feed.feed_url,
+          site_url: feed.site_url || "",
+          category_ref: feed.category_ref || null,
+          active: feed.active !== false,
+          use_proxy: Boolean(feed.use_proxy),
+        };
+        if (continuum.isRemote() && feed.entity_id && !feed.entity_id.startsWith("local_")) {
+          await continuum.updateRecord(feed.entity_id, { summary: `RSS 订阅源: ${feed.name}`, tags, data, merge: false });
+        }
+      } catch (err) {
+        feed.favorite = prevFav;
+        renderFeedsDrawer();
+        if (state.view.type === "feed" && state.view.id === feed.local_id) renderStream();
+        toast(`操作失败：${err.message}`, "err");
+        return;
+      }
+
+      if (nextFav) {
+        await autoArchiveFeed(feed, { fetchIfEmpty: true, silent: false });
+      } else {
+        toast(`已取消收藏「${feed.name}」（已收录文章仍保留在收藏中）`);
+      }
+    }
+
+    async function removeFeed(feed) {
+      for (const bm of [...state.bookmarks.values(), ...state.archivedBookmarks.values()]) {
+        if (bm.data?.feed_ref === feed.entity_id) {
+          const updatedData = { ...bm.data, feed_ref: null };
+          if (continuum.isRemote() && bm.entity_id && !bm.entity_id.startsWith("local_") && !bm.entity_id.startsWith("optimistic_")) {
+            await continuum.updateRecord(bm.entity_id, { data: updatedData, merge: false });
+          }
+          bm.data = updatedData;
+        }
+      }
+      if (continuum.isRemote() && feed.entity_id && !feed.entity_id.startsWith("local_")) {
+        await continuum.deleteRecord(feed.entity_id);
+      }
+      state.feeds = state.feeds.filter((f) => f.local_id !== feed.local_id);
+      state.entries = state.entries.filter((e) => e.feedKey !== feed.local_id);
+      await entryCache.deleteEntriesByFeed(feed.local_id);
+      if (state.view.type === "feed" && state.view.id === feed.local_id) state.view = { type: "smart", id: "unread" };
+      saveLocalSnapshot();
+    }
+
+    async function saveBookmark(entry, { auto = false } = {}) {
+      const existing = state.bookmarks.get(entry.entryKey) || state.archivedBookmarks.get(entry.entryKey);
+      const feed = state.feeds.find((f) => f.local_id === entry.feedKey);
+      const feedRef = feed?.entity_id && !feed.entity_id.startsWith("local_") ? feed.entity_id : null;
+      const category = getCategoryName(feed?.category_ref) || entry.categoryName || "未分类";
+      const feedName = feed?.name || entry.feedName || "RSS";
+      const cleanExcerpt = (entry.excerpt || stripHtmlToText(entry.html)).slice(0, 1000);
+      const cleanTags = [...new Set([category, feedName].filter(Boolean))];
+
+      const data = {
+        title: entry.title.slice(0, 500),
+        url: (entry.link || "").slice(0, 2048),
+        author: (entry.author || "").slice(0, 200),
+        feed_ref: continuum.isRemote() ? feedRef : (feed?.entity_id || null),
+        feed_name: feedName.slice(0, 200),
+        category: category.slice(0, 120),
+        published_at: entry.publishedIso || new Date(entry.publishedTs || Date.now()).toISOString(),
+        excerpt: cleanExcerpt,
+        word_count: Math.max(0, Number(entry.wordCount || countWords(cleanExcerpt))),
+        status: "saved",
+      };
+      const summary = `[${category}/${feedName}] ${data.title}${cleanExcerpt ? ` — ${cleanExcerpt.slice(0, 260)}` : ""}`;
+      let evidenceRefs = existing?.evidence_refs || [];
+
+      if (continuum.isRemote()) {
+        if (!evidenceRefs.length && entry.html) {
+          try {
+            const up = await continuum.uploadHtmlBlob(entry.html, `${entry.entryKey.replace(":", "_")}.html`);
+            if (up?.blob_id) {
+              evidenceRefs = [{ blob_id: up.blob_id, locator: { format: "html", charset: "utf-8" } }];
+              state.blobHtmlCache.set(up.blob_id, entry.html);
+            }
+          } catch {}
+        }
+        const tagsWithKey = [...cleanTags, `ek:${entry.entryKey}`];
+        const hasPersistedId = existing?.entity_id && !existing.entity_id.startsWith("local_") && !existing.entity_id.startsWith("optimistic_");
+        if (hasPersistedId) {
+          const res = await continuum.updateRecord(existing.entity_id, {
+            data, merge: false, summary, tags: tagsWithKey, evidence_refs: evidenceRefs,
+          });
+          state.bookmarks.set(entry.entryKey, {
+            entity_id: res.record.entity_id, entryKey: entry.entryKey, occurred_at: res.record.occurred_at,
+            tags: cleanTags, evidence_refs: evidenceRefs, data,
+          });
+        } else {
+          const res = await continuum.createRecord({
+            domain: DOMAIN, kind: "bookmark", role: "fact", local_id: entry.entryKey,
+            occurred_at: auto ? data.published_at : new Date().toISOString(),
+            summary, tags: tagsWithKey, evidence_refs: evidenceRefs, data,
+          }, `bm:${entry.entryKey}`);
+          state.bookmarks.set(entry.entryKey, {
+            entity_id: res.record.entity_id, entryKey: entry.entryKey, occurred_at: res.record.occurred_at,
+            tags: cleanTags, evidence_refs: evidenceRefs, data,
+          });
+        }
+        state.archivedBookmarks.delete(entry.entryKey);
+      } else {
+        throw new Error("请先登录 Continuum");
+      }
+      saveLocalSnapshot();
+    }
+
+    async function removeBookmark(entryKey) {
+      const existing = state.bookmarks.get(entryKey);
+      if (!existing) return;
+      const archivedData = { ...existing.data, status: "archived" };
+      if (continuum.isRemote() && existing.entity_id && !existing.entity_id.startsWith("local_") && !existing.entity_id.startsWith("optimistic_")) {
+        await continuum.updateRecord(existing.entity_id, { data: archivedData, merge: false });
+      }
+      state.bookmarks.delete(entryKey);
+      state.archivedBookmarks.set(entryKey, { ...existing, data: archivedData });
+      saveLocalSnapshot();
+    }
+
+    /* ---------------- Feed Fetching ---------------- */
+
+    function buildProxyUrl(feedUrl) {
+      const tpl = (state.prefs.proxyTemplate || CORS_PROXY_TEMPLATE || "").trim();
+      if (!tpl) return "";
+      if (tpl.includes("{url}")) return tpl.replace("{url}", encodeURIComponent(feedUrl));
+      return `${tpl}${tpl.includes("?") ? "&" : "?"}url=${encodeURIComponent(feedUrl)}`;
+    }
+
+    async function fetchRawUrl(url, timeoutMs = 15000) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+      try {
+        const resp = await fetch(url, { signal: ctrl.signal, cache: "no-store" });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        return decodeFeedBytes(await resp.arrayBuffer(), resp.headers.get("content-type") || "");
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    async function fetchSingleFeed(feed) {
+      const proxyUrl = buildProxyUrl(feed.feed_url);
+      const isMixed = window.location.protocol === "https:" && feed.feed_url.startsWith("http://");
+      const tryProxyFirst = (feed.use_proxy || isMixed) && Boolean(proxyUrl);
+
+      let rawText = "";
+      try {
+        rawText = await fetchRawUrl(tryProxyFirst ? proxyUrl : feed.feed_url);
+      } catch (err) {
+        if (!tryProxyFirst && proxyUrl) {
+          rawText = await fetchRawUrl(proxyUrl);
+        } else {
+          throw new Error(`${err.message}${!proxyUrl ? "（CORS 拦截，需配置 Worker /proxy）" : ""}`);
+        }
+      }
+
+      const incoming = await parseFeedDocument(rawText, { ...feed, categoryName: getCategoryName(feed.category_ref) });
+      const existingList = await entryCache.getEntriesByFeed(feed.local_id);
+      const existingByKey = new Map(existingList.map((e) => [e.entryKey, e]));
+      const existingByLink = new Map(existingList.filter((e) => e.link).map((e) => [e.link, e]));
+
+      const merged = [];
+      let newCount = 0;
+      for (const item of incoming) {
+        const prev = existingByKey.get(item.entryKey) || (item.link ? existingByLink.get(item.link) : null);
+        if (prev) {
+          // Preserve original entryKey & first-seen publishedTs so feeds that regenerate pubDate=now() never duplicate or resurrect as unread
+          merged.push({
+            ...prev,
+            feedName: item.feedName,
+            categoryName: item.categoryName,
+            title: item.title || prev.title,
+            excerpt: item.excerpt || prev.excerpt,
+            html: item.html || prev.html,
+            wordCount: item.wordCount || prev.wordCount,
+            fetchedAt: Date.now(),
+          });
+        } else {
+          newCount++;
+          merged.push(item);
+        }
+      }
+
+      await entryCache.putEntries(merged);
+      const meta = { feedKey: feed.local_id, lastFetchedAt: Date.now(), lastError: "" };
+      state.feedMeta.set(feed.local_id, meta);
+      await entryCache.putFeedMeta(meta);
+      return newCount;
+    }
+
+    async function refreshFeeds(targetFeeds = null, { silent = false } = {}) {
+      if (state.refreshing) return;
+      const list = (targetFeeds || state.feeds).filter((f) => f.active !== false);
+      if (!list.length) { if (!silent) toast("还没有订阅源，请先添加或导入 OPML"); return; }
+
+      state.refreshing = true;
+      $("btnRefresh").classList.add("spin");
+      $("progressFill").style.width = "6%";
+
+      let done = 0, ok = 0, fail = 0, totalNew = 0;
+      const queue = [...list];
+      async function worker() {
+        while (queue.length) {
+          const feed = queue.shift();
+          try {
+            totalNew += await fetchSingleFeed(feed);
+            ok++;
+          } catch (err) {
+            fail++;
+            const meta = { feedKey: feed.local_id, lastFetchedAt: Date.now(), lastError: err.message };
+            state.feedMeta.set(feed.local_id, meta);
+            await entryCache.putFeedMeta(meta);
+          } finally {
+            done++;
+            $("progressFill").style.width = `${Math.round((done / list.length) * 100)}%`;
+          }
+        }
+      }
+
+      await Promise.all(Array.from({ length: Math.min(6, list.length) }, worker));
+      await entryCache.pruneOld(new Set(state.bookmarks.keys()));
+      state.entries = (await entryCache.getAllEntries()).sort((a, b) => b.publishedTs - a.publishedTs);
+
+      // Auto-archive all articles from favorited feeds into Continuum
+      let autoArchivedTotal = 0;
+      const favFeeds = list.filter((f) => f.favorite);
+      for (const ff of favFeeds) {
+        autoArchivedTotal += await autoArchiveFeed(ff, { fetchIfEmpty: false, silent: true });
+      }
+
+      state.refreshing = false;
+      $("btnRefresh").classList.remove("spin");
+      setTimeout(() => { updateReadingProgress(); }, 420);
+      renderAll();
+      const newSummary = totalNew > 0 ? `新增 ${totalNew} 篇` : "无新文章";
+      const archiveSuffix = autoArchivedTotal > 0 ? `，自动收录 ${autoArchivedTotal} 篇` : "";
+      if (!silent) {
+        toast(fail === 0 ? `刷新完成（${newSummary}${archiveSuffix}）` : `刷新完成：${ok} 成功（${newSummary}${archiveSuffix}），${fail} 失败`, fail === 0 ? "ok" : "err");
+      } else if (totalNew > 0 || autoArchivedTotal > 0) {
+        toast(`后台更新：${newSummary}${archiveSuffix}`, "ok");
+      }
+    }
+
+    /* ---------------- OPML Import / Export ---------------- */
+
+    async function importOpmlXml(xmlText) {
+      const doc = new DOMParser().parseFromString(xmlText, "text/xml");
+      if (doc.querySelector("parsererror")) throw new Error("OPML XML 解析失败");
+      const body = doc.querySelector("body");
+      if (!body) throw new Error("无效的 OPML 文件");
+
+      const toAdd = [];
+      function walk(node, cat) {
+        for (const ch of node.children) {
+          if (ch.tagName.toLowerCase() !== "outline") continue;
+          const xmlUrl = ch.getAttribute("xmlUrl") || ch.getAttribute("xmlurl") || "";
+          const title = ch.getAttribute("title") || ch.getAttribute("text") || "";
+          const htmlUrl = ch.getAttribute("htmlUrl") || ch.getAttribute("htmlurl") || "";
+          if (xmlUrl) toAdd.push({ categoryName: cat || "未分类", name: title || xmlUrl, feed_url: xmlUrl, site_url: htmlUrl });
+          else walk(ch, title || cat);
+        }
+      }
+      walk(body, "");
+      if (!toAdd.length) throw new Error("OPML 中没有找到订阅源");
+
+      let added = 0;
+      for (const item of toAdd) {
+        if (!state.feeds.some((f) => f.feed_url === normalizeUrl(item.feed_url))) {
+          await upsertFeed(item);
+          added++;
+        }
+      }
+      renderAll();
+      toast(`已导入 ${added} 个新订阅源`, "ok");
+      if (added > 0) refreshFeeds();
+    }
+
+    function exportOpmlXml() {
+      const byCat = new Map();
+      for (const f of state.feeds) {
+        const cat = getCategoryName(f.category_ref);
+        if (!byCat.has(cat)) byCat.set(cat, []);
+        byCat.get(cat).push(f);
+      }
+      const lines = ['<?xml version="1.0" encoding="UTF-8"?>', '<opml version="2.0">', '  <head><title>Continuum RSS</title></head>', '  <body>'];
+      for (const [cat, feeds] of byCat.entries()) {
+        lines.push(`    <outline text="${escapeHtml(cat)}" title="${escapeHtml(cat)}">`);
+        for (const f of feeds) {
+          lines.push(`      <outline type="rss" text="${escapeHtml(f.name)}" title="${escapeHtml(f.name)}" xmlUrl="${escapeHtml(f.feed_url)}" htmlUrl="${escapeHtml(f.site_url || "")}" />`);
+        }
+        lines.push('    </outline>');
+      }
+      lines.push('  </body>', '</opml>');
+      const blob = new Blob([lines.join("\n")], { type: "text/xml;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `continuum-rss-${new Date().toISOString().slice(0, 10)}.opml`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    }
+
+    /* ---------------- View Queries ---------------- */
+
+    function bookmarkToVirtualEntry(bm) {
+      const d = bm.data || {};
+      const feed = state.feeds.find((f) => f.entity_id === d.feed_ref);
+      const publishedTs = parseDateMs(d.published_at) || parseDateMs(bm.occurred_at) || Date.now();
+      return {
+        entryKey: bm.entryKey,
+        feedKey: feed?.local_id || `bm_feed:${d.feed_ref || "none"}`,
+        feedEntityId: d.feed_ref || null,
+        feedName: d.feed_name || feed?.name || "收藏",
+        categoryName: d.category || "未分类",
+        title: d.title || "(无标题)",
+        link: d.url || "",
+        author: d.author || "",
+        publishedTs,
+        publishedIso: d.published_at || bm.occurred_at,
+        excerpt: d.excerpt || "",
+        wordCount: d.word_count || 0,
+        html: "",
+        blobId: bm.evidence_refs?.[0]?.blob_id || null,
+      };
+    }
+
+    function getEntriesForView() {
+      const todayStart = new Date();
+      todayStart.setHours(0, 0, 0, 0);
+      const todayMs = todayStart.getTime();
+
+      let list;
+      if (state.view.type === "smart" && state.view.id === "starred") {
+        const byKey = new Map(state.entries.map((e) => [e.entryKey, e]));
+        list = [...state.bookmarks.values()].map((bm) => {
+          const c = byKey.get(bm.entryKey);
+          return c ? { ...c, blobId: bm.evidence_refs?.[0]?.blob_id || null } : bookmarkToVirtualEntry(bm);
+        }).sort((a, b) => b.publishedTs - a.publishedTs);
+      } else {
+        list = state.entries.filter((e) => {
+          if (state.view.type === "smart") {
+            if (state.view.id === "unread") return !isEntryRead(e);
+            if (state.view.id === "today") return e.publishedTs >= todayMs;
+            return true;
+          }
+          if (state.view.type === "cat") {
+            const feed = state.feeds.find((f) => f.local_id === e.feedKey);
+            return (feed?.category_ref || "__uncat__") === state.view.id;
+          }
+          if (state.view.type === "feed") return e.feedKey === state.view.id;
+          return true;
+        });
+        if (state.onlyUnreadInFilter && !(state.view.type === "smart" && state.view.id === "unread")) {
+          list = list.filter((e) => !isEntryRead(e));
+        }
+      }
+
+      const q = state.searchQuery.trim().toLowerCase();
+      if (q) {
+        list = list.filter((e) => {
+          const bm = state.bookmarks.get(e.entryKey);
+          return `${e.title} ${e.excerpt} ${e.feedName} ${e.author} ${(bm?.tags || []).join(" ")}`.toLowerCase().includes(q);
+        });
+      }
+      return list;
+    }
+
+    function findEntryByKey(key) {
+      if (!key) return null;
+      const c = state.entries.find((e) => e.entryKey === key);
+      const bm = state.bookmarks.get(key);
+      if (c) return { ...c, blobId: bm?.evidence_refs?.[0]?.blob_id || null };
+      if (bm) return bookmarkToVirtualEntry(bm);
+      return null;
+    }
+
+    function getViewHeading() {
+      if (state.view.type === "smart") {
+        return { unread: "未读流", today: "今日更新", all: "全部文章", starred: "星标收藏" }[state.view.id] || "文章";
+      }
+      if (state.view.type === "cat") return state.view.id === "__uncat__" ? "未分类" : getCategoryName(state.view.id);
+      if (state.view.type === "feed") return state.feeds.find((f) => f.local_id === state.view.id)?.name || "订阅源";
+      return "文章";
+    }
+
+    /* ---------------- Rendering ---------------- */
+
+    let topNavInitialized = false;
+    function positionNavIndicator() {
+      const nav = $("topNav");
+      const ind = nav.querySelector(".nav-indicator");
+      const active = nav.querySelector(".nav-tab.active");
+      if (!ind || !active) return;
+      ind.style.width = `${active.offsetWidth}px`;
+      ind.style.transform = `translateX(${active.offsetLeft}px)`;
+      ind.style.opacity = "1";
+    }
+
+    function renderTopBar() {
+      const unreadTotal = state.entries.reduce((n, e) => n + (isEntryRead(e) ? 0 : 1), 0);
+      const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
+      const todayTotal = state.entries.reduce((n, e) => n + (e.publishedTs >= todayStart.getTime() ? 1 : 0), 0);
+
+      const isFeedOrCat = state.view.type === "feed" || state.view.type === "cat";
+      const nav = $("topNav");
+      if (!topNavInitialized) {
+        nav.innerHTML = `
+          <button class="nav-tab" data-tab="unread">未读 <span class="nav-num" data-cnt="unread"></span></button>
+          <button class="nav-tab" data-tab="today">今日 <span class="nav-num" data-cnt="today"></span></button>
+          <button class="nav-tab" data-tab="all">全部</button>
+          <button class="nav-tab" data-tab="starred">收藏 <span class="nav-num" data-cnt="starred"></span></button>
+          <button class="nav-tab" id="btnOpenFeeds">订阅源 <span class="nav-num" data-cnt="feeds"></span> ${IC.chevronDown}</button>
+          <span class="nav-indicator" aria-hidden="true"></span>
+        `;
+        topNavInitialized = true;
+      }
+
+      nav.querySelector('[data-cnt="unread"]').textContent = unreadTotal || "";
+      nav.querySelector('[data-cnt="today"]').textContent = todayTotal || "";
+      nav.querySelector('[data-cnt="starred"]').textContent = state.bookmarks.size || "";
+      nav.querySelector('[data-cnt="feeds"]').textContent = state.feeds.length || "";
+
+      nav.querySelectorAll(".nav-tab[data-tab]").forEach((btn) => {
+        btn.classList.toggle("active", state.view.type === "smart" && state.view.id === btn.dataset.tab);
+      });
+      $("btnOpenFeeds").classList.toggle("active", isFeedOrCat);
+      document.title = unreadTotal > 0 ? `(${unreadTotal}) Continuum.` : "Continuum.";
+      requestAnimationFrame(positionNavIndicator);
+    }
+
+    const previewImgCache = new Map();
+    function getEntryImages(entry, max = 3) {
+      if (Array.isArray(entry.images) && entry.images.length) return entry.images.slice(0, max);
+      if (!entry.html) return [];
+      const cached = previewImgCache.get(entry.entryKey);
+      if (cached) return cached.slice(0, max);
+      const imgs = [];
+      const seen = new Set();
+      const re = /<img\b[^>]*\bsrc=["']([^"']+)["']/gi;
+      let m;
+      while ((m = re.exec(entry.html)) && imgs.length < 4) {
+        const src = m[1].replaceAll("&amp;", "&").trim();
+        if (!src || seen.has(src) || /^data:image\/gif/i.test(src) || /1x1|pixel|spacer|emoji/i.test(src)) continue;
+        seen.add(src);
+        imgs.push(src);
+      }
+      previewImgCache.set(entry.entryKey, imgs);
+      return imgs.slice(0, max);
+    }
+
+    function displayEntryTitle(e) {
+      const t = (e.title || "").trim();
+      if ((!t || /(^|\]\s*)无标题$/.test(t)) && e.excerpt) {
+        const prefix = t.match(/^\[[^\]]+\]/)?.[0];
+        const snippet = e.excerpt.slice(0, 72) + (e.excerpt.length > 72 ? "…" : "");
+        return prefix ? `${prefix} ${snippet}` : snippet;
+      }
+      return t || "(无标题)";
+    }
+
+    function renderStream() {
+      const entries = getEntriesForView();
+      const layout = state.prefs.layout || "list";
+      document.querySelector(".main-shell").classList.toggle("wide-grid", layout === "grid" && !state.readingEntryKey);
+
+      $("streamTitle").textContent = getViewHeading();
+      $("streamCount").textContent = entries.length ? `${entries.length} 篇` : "";
+      $("searchStrip").hidden = !state.searchOpen && !state.searchQuery;
+
+      const isStarred = state.view.type === "smart" && state.view.id === "starred";
+      const isUnreadView = state.view.type === "smart" && state.view.id === "unread";
+      const currentFeed = state.view.type === "feed" ? state.feeds.find((f) => f.local_id === state.view.id) : null;
+
+      $("streamControls").innerHTML = `
+        <div class="view-switch" id="layoutSwitch" role="group" aria-label="视图切换">
+          <button data-layout="list" class="${layout === "list" ? "active" : ""}" title="图文列表">${IC.viewList}</button>
+          <button data-layout="grid" class="${layout === "grid" ? "active" : ""}" title="卡片画廊（适合商品/图片源）">${IC.viewGrid}</button>
+          <button data-layout="expanded" class="${layout === "expanded" ? "active" : ""}" title="展开流（直接滑看全文与图片）">${IC.viewExpand}</button>
+        </div>
+        ${!isUnreadView && !isStarred ? `<button class="text-action ${state.onlyUnreadInFilter ? "active" : ""}" id="btnToggleUnreadFilter">仅看未读</button>` : ""}
+        ${currentFeed ? `<button class="text-action ${currentFeed.favorite ? "active" : ""}" id="btnFavCurrentFeed" style="${currentFeed.favorite ? "color:var(--star);" : ""}" title="收藏源后自动将该源所有文章收录至 Continuum">${currentFeed.favorite ? IC.starFill : IC.star} ${currentFeed.favorite ? "已收藏·自动收录" : "收藏源"}</button>` : ""}
+        ${currentFeed ? `<button class="text-action" id="btnEditCurrentFeed">${IC.edit} 编辑源</button>` : ""}
+        ${!isStarred && entries.some((e) => !isEntryRead(e)) ? `<button class="text-action" id="btnMarkViewRead">${IC.check} 全部已读</button>` : ""}
+      `;
+
+      $("layoutSwitch").addEventListener("click", (e) => {
+        const b = e.target.closest("button[data-layout]");
+        if (!b) return;
+        state.prefs.layout = b.dataset.layout;
+        persistPrefs();
+        renderStream();
+      });
+
+      $("btnToggleUnreadFilter")?.addEventListener("click", () => {
+        state.onlyUnreadInFilter = !state.onlyUnreadInFilter;
+        renderStream();
+      });
+      $("btnFavCurrentFeed")?.addEventListener("click", (e) => {
+        if (currentFeed) toggleFeedFavorite(currentFeed, e.currentTarget);
+      });
+      $("btnEditCurrentFeed")?.addEventListener("click", () => {
+        if (currentFeed) openFeedModal(currentFeed);
+      });
+      $("btnMarkViewRead")?.addEventListener("click", () => {
+        const unread = entries.filter((e) => !isEntryRead(e));
+        if (!unread.length) return;
+        markAllRead(unread);
+        renderAll();
+        toast(`已将 ${unread.length} 篇标为已读`);
+      });
+
+      const listEl = $("streamList");
+      if (!entries.length) {
+        if (state.feeds.length === 0) {
+          listEl.innerHTML = `
+            <div class="empty-zen">
+              <div class="empty-zen-title">开始你的安静阅读流</div>
+              <div class="empty-zen-desc">
+                纯静态 HTML 运行在浏览器中，原始文章缓存在本地，订阅源、已读水位与星标收藏同步至 Continuum。
+              </div>
+              <div class="empty-zen-actions">
+                <button class="btn btn-primary" id="emptyOpml">导入 FreshRSS OPML</button>
+                <button class="btn" id="emptyAddFeed">手动添加订阅</button>
+                <button class="btn" id="emptySample">加载示例源</button>
+              </div>
+            </div>`;
+          $("emptySample").onclick = loadStarterFeeds;
+          $("emptyOpml").onclick = () => $("opmlFileInput").click();
+          $("emptyAddFeed").onclick = () => openFeedModal(null);
+        } else {
+          listEl.innerHTML = `
+            <div class="empty-zen">
+              <div class="empty-zen-title">${isStarred ? "还没有星标收藏" : "此刻已清零"}</div>
+              <div class="empty-zen-desc">${isStarred ? "阅读时按 s 或点击「收藏到 Continuum」，正文会永久归档并支持 AI / MCP 检索。" : "没有符合当前筛选的未读文章。"}</div>
+              ${!isStarred ? `<div class="empty-zen-actions"><button class="btn btn-sm" id="emptyRefresh">刷新订阅</button></div>` : ""}
+            </div>`;
+          $("emptyRefresh")?.addEventListener("click", () => refreshFeeds());
+        }
+        return;
+      }
+
+      const slice = entries.slice(0, state.visibleLimit);
+      let html = "";
+
+      if (layout === "grid") {
+        html = `<div class="stream-grid">` + slice.map((e, idx) => {
+          const read = isEntryRead(e);
+          const starred = state.bookmarks.has(e.entryKey);
+          const imgs = getEntryImages(e, 1);
+          const title = displayEntryTitle(e);
+          const showExcerpt = e.excerpt && !title.includes(e.excerpt.slice(0, 24));
+          return `
+            <div class="feed-card ${imgs.length ? "" : "text-card"} ${read ? "read" : ""} ${state.cursorIdx === idx ? "active-cursor" : ""}" data-entry-key="${escapeHtml(e.entryKey)}">
+              ${imgs.length ? `<div class="card-media"><img src="${escapeHtml(imgs[0])}" loading="lazy" referrerpolicy="no-referrer" onerror="this.parentElement.remove()" /></div>` : ""}
+              <div class="card-body">
+                <div class="entry-kicker">
+                  <span class="unread-indicator"></span>
+                  <span class="entry-source">${escapeHtml(e.feedName)}</span>
+                  <span>·</span>
+                  <span class="entry-time">${escapeHtml(formatRelTime(e.publishedTs))}</span>
+                  ${starred ? `<span class="star-mark">${IC.starFill}</span>` : ""}
+                </div>
+                <h2 class="entry-title">${escapeHtml(title)}</h2>
+                ${showExcerpt ? `<p class="entry-excerpt">${escapeHtml(e.excerpt)}</p>` : ""}
+              </div>
+              <div class="row-quick-actions">
+                <button class="row-qbtn" data-q-read="${escapeHtml(e.entryKey)}" title="${read ? "标为未读" : "标为已读"}">${read ? IC.circle : IC.check}</button>
+                <button class="row-qbtn ${starred ? "starred" : ""}" data-q-star="${escapeHtml(e.entryKey)}" title="${starred ? "取消收藏" : "收藏到 Continuum"}">${starred ? IC.starFill : IC.star}</button>
+              </div>
+            </div>`;
+        }).join("") + `</div>`;
+      } else if (layout === "expanded") {
+        html = `<div class="stream-expanded">` + slice.map((e) => {
+          const read = isEntryRead(e);
+          const starred = state.bookmarks.has(e.entryKey);
+          const title = displayEntryTitle(e);
+          const isLong = (e.wordCount || 0) > 260 || (e.html || "").length > 1800;
+          const body = e.html || `<p>${escapeHtml(e.excerpt || "")}</p>`;
+          return `
+            <article class="exp-item ${read ? "read" : ""}" data-exp-key="${escapeHtml(e.entryKey)}">
+              <div class="exp-head">
+                <div class="entry-kicker" style="margin:0;">
+                  <span class="unread-indicator"></span>
+                  <span class="entry-source">${escapeHtml(e.feedName)}</span>
+                  <span>·</span>
+                  <span class="entry-time">${escapeHtml(formatRelTime(e.publishedTs))}</span>
+                  ${starred ? `<span class="star-mark">${IC.starFill}</span>` : ""}
+                </div>
+                <div style="display:flex;gap:4px;">
+                  <button class="row-qbtn" data-q-read="${escapeHtml(e.entryKey)}" title="${read ? "标为未读" : "标为已读"}">${read ? IC.circle : IC.check}</button>
+                  <button class="row-qbtn ${starred ? "starred" : ""}" data-q-star="${escapeHtml(e.entryKey)}" title="${starred ? "取消收藏" : "收藏到 Continuum"}">${starred ? IC.starFill : IC.star}</button>
+                </div>
+              </div>
+              <h2 class="exp-title" data-entry-key="${escapeHtml(e.entryKey)}">${escapeHtml(title)}</h2>
+              <div class="exp-content ${isLong ? "clipped" : ""}">${body}</div>
+              <div class="exp-foot">
+                <button class="text-action" data-entry-key="${escapeHtml(e.entryKey)}">${isLong ? "展开全文" : "沉浸阅读"}</button>
+                ${e.link ? `<a class="text-action" href="${escapeHtml(e.link)}" target="_blank" rel="noopener noreferrer">${IC.external} 原文</a>` : ""}
+              </div>
+            </article>`;
+        }).join("") + `</div>`;
+      } else {
+        html = `<div class="stream-list">` + slice.map((e, idx) => {
+          const read = isEntryRead(e);
+          const starred = state.bookmarks.has(e.entryKey);
+          const imgs = getEntryImages(e, 3);
+          const title = displayEntryTitle(e);
+          const showExcerpt = e.excerpt && !title.includes(e.excerpt.slice(0, 24));
+          const multiImgs = imgs.length > 1 && !showExcerpt;
+          return `
+            <div class="entry-row ${read ? "read" : ""} ${state.cursorIdx === idx ? "active-cursor" : ""}" data-entry-key="${escapeHtml(e.entryKey)}">
+              <div class="entry-main">
+                <div class="entry-kicker">
+                  <span class="unread-indicator"></span>
+                  <span class="entry-source">${escapeHtml(e.feedName)}</span>
+                  <span>·</span>
+                  <span class="entry-time">${escapeHtml(formatRelTime(e.publishedTs))}</span>
+                  ${starred ? `<span class="star-mark" title="已收藏至 Continuum">${IC.starFill}</span>` : ""}
+                </div>
+                <h2 class="entry-title">${escapeHtml(title)}</h2>
+                ${showExcerpt ? `<p class="entry-excerpt">${escapeHtml(e.excerpt)}</p>` : ""}
+                ${multiImgs ? `<div class="entry-mini-gallery">${imgs.map((u) => `<img src="${escapeHtml(u)}" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()" />`).join("")}</div>` : ""}
+              </div>
+              ${imgs.length && !multiImgs ? `<div class="entry-thumb-wrap"><img src="${escapeHtml(imgs[0])}" loading="lazy" referrerpolicy="no-referrer" onerror="this.parentElement.remove()" /></div>` : ""}
+              <div class="row-quick-actions">
+                <button class="row-qbtn" data-q-read="${escapeHtml(e.entryKey)}" title="${read ? "标为未读" : "标为已读"}">${read ? IC.circle : IC.check}</button>
+                <button class="row-qbtn ${starred ? "starred" : ""}" data-q-star="${escapeHtml(e.entryKey)}" title="${starred ? "取消收藏" : "收藏到 Continuum"}">${starred ? IC.starFill : IC.star}</button>
+              </div>
+            </div>`;
+        }).join("") + `</div>`;
+      }
+
+      if (entries.length > slice.length) {
+        html += `<div class="load-more"><button class="btn btn-sm" id="btnLoadMore">继续加载（余 ${entries.length - slice.length} 篇）</button></div>`;
+      }
+      listEl.innerHTML = html;
+      $("btnLoadMore")?.addEventListener("click", () => {
+        state.visibleLimit += PAGE_SIZE;
+        renderStream();
+      });
+      setupExpandedScrollRead(layout === "expanded");
+    }
+
+    function teardownExpandedScrollRead() {
+      if (expandedObserver) {
+        expandedObserver.disconnect();
+        expandedObserver = null;
+      }
+    }
+
+    function setupExpandedScrollRead(enabled) {
+      teardownExpandedScrollRead();
+      if (!enabled || state.readingEntryKey || typeof IntersectionObserver === "undefined") return;
+      const seenAt = new Map();
+      expandedObserver = new IntersectionObserver((records) => {
+        if (state.readingEntryKey) return;
+        const now = Date.now();
+        for (const rec of records) {
+          const el = rec.target;
+          const key = el.dataset.expKey;
+          if (!key) continue;
+          if (rec.isIntersecting) {
+            if (!seenAt.has(key)) seenAt.set(key, now);
+          } else if (seenAt.has(key) && rec.boundingClientRect.bottom < 72 && now - seenAt.get(key) >= 450) {
+            seenAt.delete(key);
+            const entry = findEntryByKey(key);
+            if (entry && !isEntryRead(entry)) {
+              setEntryRead(entry, true);
+              patchStreamItemDom(key);
+              renderTopBar();
+            }
+          }
+        }
+      }, { rootMargin: "-56px 0px 0px 0px", threshold: 0.05 });
+
+      $("streamList").querySelectorAll(".exp-item:not(.read)").forEach((el) => expandedObserver.observe(el));
+    }
+
+    async function renderReader() {
+      const entry = findEntryByKey(state.readingEntryKey);
+      if (!entry) {
+        state.readingEntryKey = null;
+        $("readerView").hidden = true;
+        $("streamView").hidden = false;
+        renderStream();
+        return;
+      }
+
+      $("streamView").hidden = true;
+      $("readerView").hidden = false;
+      document.querySelector(".main-shell").classList.remove("wide-grid");
+
+      const queue = state.readingQueue.length ? state.readingQueue : getEntriesForView().map((x) => x.entryKey);
+      const idx = queue.indexOf(entry.entryKey);
+      const prevEntry = idx > 0 ? findEntryByKey(queue[idx - 1]) : null;
+      const nextEntry = idx >= 0 && idx < queue.length - 1 ? findEntryByKey(queue[idx + 1]) : null;
+
+      const read = isEntryRead(entry);
+      const bm = state.bookmarks.get(entry.entryKey);
+      const starred = Boolean(bm);
+
+      let bodyHtml = entry.html;
+      if (!bodyHtml && entry.blobId && continuum.isRemote()) {
+        if (state.blobHtmlCache.has(entry.blobId)) {
+          bodyHtml = state.blobHtmlCache.get(entry.blobId);
+        } else {
+          bodyHtml = `<p style="color:var(--ink-muted)">正在从 Continuum 离线快照加载全文…</p>`;
+          continuum.fetchBlobText(entry.blobId).then((html) => {
+            const safe = sanitizeArticleHtml(html, entry.link);
+            state.blobHtmlCache.set(entry.blobId, safe);
+            if (state.readingEntryKey === entry.entryKey) renderReader();
+          }).catch(() => {
+            if (state.readingEntryKey === entry.entryKey) {
+              const p = $("readerView").querySelector(".prose");
+              if (p) p.innerHTML = `<p>${escapeHtml(entry.excerpt || "无法加载离线快照，请点击原文查看。")}</p>`;
+            }
+          });
+        }
+      }
+      if (!bodyHtml) {
+        bodyHtml = `<p>${escapeHtml(entry.excerpt || "该订阅源仅提供摘要，请点击上方原文链接阅读完整内容。")}</p>`;
+      }
+
+      $("readerView").innerHTML = `
+        <div class="reader-nav">
+          <button class="back-btn" id="btnBackStream">${IC.back} 返回${escapeHtml(getViewHeading())}</button>
+          <div class="reader-tools">
+            <button class="icon-btn" id="btnPrevArt" title="上一篇 (k)" ${prevEntry ? "" : "disabled"}>${IC.chevronLeft}</button>
+            <button class="icon-btn" id="btnNextArt" title="下一篇 (j)" ${nextEntry ? "" : "disabled"}>${IC.chevronRight}</button>
+            <button class="tool-text-btn" id="btnFontMinus" title="缩小字号">A-</button>
+            <button class="tool-text-btn" id="btnFontPlus" title="放大字号">A+</button>
+            <button class="tool-text-btn ${state.prefs.serif ? "active" : ""}" id="btnSerifToggle" title="切换衬线体">衬线</button>
+          </div>
+        </div>
+
+        <div class="art-meta">
+          <strong>${escapeHtml(entry.feedName)}</strong>
+          <span>·</span>
+          <span>${escapeHtml(entry.categoryName)}</span>
+          ${entry.author ? `<span>·</span><span>${escapeHtml(entry.author)}</span>` : ""}
+          <span>·</span>
+          <span>${escapeHtml(formatFullTime(entry.publishedTs))}</span>
+          ${entry.wordCount ? `<span>·</span><span>约 ${entry.wordCount} 字</span>` : ""}
+        </div>
+
+        <h1 class="art-title">
+          ${entry.link ? `<a href="${escapeHtml(entry.link)}" target="_blank" rel="noopener noreferrer">${escapeHtml(entry.title)}</a>` : escapeHtml(entry.title)}
+        </h1>
+
+        <div class="art-actions">
+          <button class="pill-btn ${starred ? "primary-filled" : ""}" id="btnReaderStar">
+            ${starred ? IC.starFill : IC.star}
+            <span>${starred ? "已收藏至 Continuum" : "收藏到 Continuum"}</span>
+          </button>
+          ${entry.link ? `<a class="pill-btn" href="${escapeHtml(entry.link)}" target="_blank" rel="noopener noreferrer">${IC.external} 原文链接</a>` : ""}
+          <button class="pill-btn" id="btnReaderRead">
+            ${read ? IC.circle : IC.check}
+            <span>${read ? "标为未读" : "标为已读"}</span>
+          </button>
+        </div>
+
+        <div class="prose">${bodyHtml}</div>
+
+        <div class="reader-pager">
+          ${prevEntry ? `<button class="pager-btn" id="btnPagerPrev"><span class="pager-lbl">← 上一篇</span><span class="pager-title">${escapeHtml(prevEntry.title)}</span></button>` : "<span></span>"}
+          ${nextEntry ? `<button class="pager-btn next" id="btnPagerNext"><span class="pager-lbl">下一篇 →</span><span class="pager-title">${escapeHtml(nextEntry.title)}</span></button>` : ""}
+        </div>
+      `;
+
+      $("btnBackStream").onclick = closeReader;
+      $("btnPrevArt").onclick = () => { if (prevEntry) openEntry(prevEntry.entryKey, { preserveQueue: true }); };
+      $("btnNextArt").onclick = () => { if (nextEntry) openEntry(nextEntry.entryKey, { preserveQueue: true }); };
+      $("btnPagerPrev")?.addEventListener("click", () => { if (prevEntry) openEntry(prevEntry.entryKey, { preserveQueue: true }); });
+      $("btnPagerNext")?.addEventListener("click", () => { if (nextEntry) openEntry(nextEntry.entryKey, { preserveQueue: true }); });
+
+      $("btnFontMinus").onclick = () => { state.prefs.fontSize = Math.max(14, (state.prefs.fontSize || 16.5) - 1); persistPrefs(); };
+      $("btnFontPlus").onclick = () => { state.prefs.fontSize = Math.min(22, (state.prefs.fontSize || 16.5) + 1); persistPrefs(); };
+      $("btnSerifToggle").onclick = () => { state.prefs.serif = !state.prefs.serif; persistPrefs(); renderReader(); };
+
+      $("btnReaderRead").onclick = () => {
+        const nextRead = !isEntryRead(entry);
+        setEntryRead(entry, nextRead);
+        patchStreamItemDom(entry.entryKey);
+        const btn = $("btnReaderRead");
+        btn.innerHTML = `${nextRead ? IC.circle : IC.check}<span>${nextRead ? "标为未读" : "标为已读"}</span>`;
+        renderTopBar();
+      };
+
+      $("btnReaderStar").onclick = () => toggleStarOptimistic(entry, $("btnReaderStar"));
+    }
+
+    function renderFeedsDrawer() {
+      const unreadByFeed = new Map();
+      for (const e of state.entries) {
+        if (!isEntryRead(e)) unreadByFeed.set(e.feedKey, (unreadByFeed.get(e.feedKey) || 0) + 1);
+      }
+
+      const cats = [...state.categories];
+      const hasUncat = state.feeds.some((f) => !f.category_ref || !cats.some((c) => c.entity_id === f.category_ref));
+      if (hasUncat) cats.push({ entity_id: "__uncat__", name: "未分类", position: 9999 });
+
+      if (!state.feeds.length) {
+        $("drawerBody").innerHTML = `
+          <div style="padding:28px 14px;text-align:center;color:var(--ink-muted);font-size:13px;line-height:1.7;">
+            还没有订阅源。<br/>你可以从 FreshRSS 导出 OPML 导入，或先加载示例源试读。
+            <div style="margin-top:12px;">
+              <button class="btn btn-sm" id="drawerSample">加载示例源</button>
+            </div>
+          </div>`;
+        $("drawerSample").onclick = async () => { closeFeedsDrawer(); await loadStarterFeeds(); };
+        return;
+      }
+
+      const renderFeedRow = (f) => {
+        const meta = state.feedMeta.get(f.local_id);
+        const u = unreadByFeed.get(f.local_id) || 0;
+        const active = state.view.type === "feed" && state.view.id === f.local_id;
+        return `
+          <div class="feed-item ${active ? "active" : ""}" data-pick-feed="${escapeHtml(f.local_id)}" title="${escapeHtml(meta?.lastError ? `抓取失败: ${meta.lastError}` : (f.favorite ? "已收藏 · 自动收录全部文章" : f.feed_url))}">
+            ${meta?.lastError ? '<span class="feed-err"></span>' : ""}
+            ${f.favorite ? `<span class="feed-star-flag" title="已收藏 · 自动收录">${IC.starFill}</span>` : ""}
+            <div class="feed-info">
+              <span class="feed-name">${escapeHtml(f.name)}</span>
+              ${meta?.lastError ? `<span class="feed-err-msg">${escapeHtml(meta.lastError)}</span>` : ""}
+            </div>
+            <span class="feed-unread">${u || ""}</span>
+            <span class="feed-item-ops">
+              <button class="row-qbtn ${f.favorite ? "starred" : ""}" data-d-fav="${escapeHtml(f.local_id)}" title="${f.favorite ? "取消收藏源" : "收藏源（自动收录文章）"}">${f.favorite ? IC.starFill : IC.star}</button>
+              <button class="row-qbtn" data-d-refresh="${escapeHtml(f.local_id)}" title="刷新">${IC.refresh}</button>
+              <button class="row-qbtn" data-d-edit="${escapeHtml(f.local_id)}" title="编辑">${IC.edit}</button>
+            </span>
+          </div>`;
+      };
+
+      const favFeeds = state.feeds.filter((f) => f.favorite);
+      const favBlock = favFeeds.length ? `
+        <div class="cat-block">
+          <div class="cat-head" style="cursor:default;">
+            <span style="display:inline-flex;align-items:center;gap:5px;color:var(--star);">${IC.starFill} 已收藏 · 自动收录</span>
+            <span>${favFeeds.length}</span>
+          </div>
+          ${favFeeds.map(renderFeedRow).join("")}
+        </div>` : "";
+
+      $("drawerBody").innerHTML = favBlock + cats.map((cat) => {
+        const feeds = state.feeds.filter((f) => (f.category_ref || "__uncat__") === cat.entity_id || (cat.entity_id === "__uncat__" && !state.categories.some((c) => c.entity_id === f.category_ref)));
+        if (!feeds.length) return "";
+        const catUnread = feeds.reduce((s, f) => s + (unreadByFeed.get(f.local_id) || 0), 0);
+        return `
+          <div class="cat-block">
+            <div class="cat-head" data-pick-cat="${escapeHtml(cat.entity_id)}">
+              <span>${escapeHtml(cat.name)}</span>
+              <span>${catUnread || ""}</span>
+            </div>
+            ${feeds.map(renderFeedRow).join("")}
+          </div>`;
+      }).join("");
+    }
+
+    /* ---------------- Tactile In-Place DOM Updates & Optimistic Actions ---------------- */
+
+    function triggerPop(el) {
+      if (!el) return;
+      el.classList.remove("star-pop");
+      void el.offsetWidth;
+      el.classList.add("star-pop");
+    }
+
+    function updateStreamHeaderCount() {
+      const entries = getEntriesForView();
+      $("streamCount").textContent = entries.length ? `${entries.length} 篇` : "";
+    }
+
+    function patchStreamItemDom(entryKey) {
+      const itemEl = $("streamList").querySelector(`[data-entry-key="${CSS.escape(entryKey)}"], [data-exp-key="${CSS.escape(entryKey)}"]`);
+      if (!itemEl) return;
+      const entry = findEntryByKey(entryKey);
+      if (!entry) return;
+      const read = isEntryRead(entry);
+      const starred = state.bookmarks.has(entryKey);
+      itemEl.classList.toggle("read", read);
+
+      const qRead = itemEl.querySelector("[data-q-read]");
+      if (qRead) {
+        qRead.innerHTML = read ? IC.circle : IC.check;
+        qRead.title = read ? "标为未读" : "标为已读";
+      }
+      const qStar = itemEl.querySelector("[data-q-star]");
+      if (qStar) {
+        qStar.classList.toggle("starred", starred);
+        qStar.innerHTML = starred ? IC.starFill : IC.star;
+        qStar.title = starred ? "取消收藏" : "收藏到 Continuum";
+      }
+      const kicker = itemEl.querySelector(".entry-kicker");
+      if (kicker) {
+        const existingMark = kicker.querySelector(".star-mark");
+        if (starred && !existingMark) {
+          const span = document.createElement("span");
+          span.className = "star-mark";
+          span.title = "已收藏至 Continuum";
+          span.innerHTML = IC.starFill;
+          kicker.appendChild(span);
+        } else if (!starred && existingMark) {
+          existingMark.remove();
+        }
+      }
+    }
+
+    function dismissStreamItem(itemEl) {
+      if (!itemEl) return;
+      itemEl.classList.add("row-leaving");
+      setTimeout(() => {
+        itemEl.remove();
+        updateStreamHeaderCount();
+        if (!$("streamList").querySelector(".entry-row, .feed-card, .exp-item")) {
+          renderStream();
+        }
+      }, 170);
+    }
+
+    function toggleReadInPlace(entry, itemEl = null) {
+      const nextRead = !isEntryRead(entry);
+      setEntryRead(entry, nextRead);
+      renderTopBar();
+      const targetEl = itemEl || $("streamList").querySelector(`[data-entry-key="${CSS.escape(entry.entryKey)}"], [data-exp-key="${CSS.escape(entry.entryKey)}"]`);
+      const hidesRead = (state.view.type === "smart" && state.view.id === "unread") || state.onlyUnreadInFilter;
+      if (nextRead && hidesRead && targetEl) {
+        dismissStreamItem(targetEl);
+      } else {
+        patchStreamItemDom(entry.entryKey);
+      }
+    }
+
+    async function toggleStarOptimistic(entry, triggerBtn = null) {
+      const wasStarred = state.bookmarks.has(entry.entryKey);
+      const prevBm = wasStarred ? state.bookmarks.get(entry.entryKey) : null;
+
+      // 0ms optimistic state + tactile spring pop
+      if (wasStarred) {
+        state.bookmarks.delete(entry.entryKey);
+      } else {
+        state.bookmarks.set(entry.entryKey, {
+          entity_id: `optimistic_${entry.entryKey}`,
+          entryKey: entry.entryKey,
+          occurred_at: new Date().toISOString(),
+          tags: [entry.categoryName, entry.feedName].filter(Boolean),
+          evidence_refs: [],
+          data: { title: entry.title, url: entry.link || "", feed_name: entry.feedName, category: entry.categoryName, status: "saved" },
+        });
+      }
+
+      if (state.readingEntryKey === entry.entryKey) {
+        const rBtn = $("btnReaderStar");
+        if (rBtn) {
+          const nowStarred = !wasStarred;
+          rBtn.classList.toggle("primary-filled", nowStarred);
+          rBtn.innerHTML = `${nowStarred ? IC.starFill : IC.star}<span>${nowStarred ? "已收藏至 Continuum" : "收藏到 Continuum"}</span>`;
+          triggerPop(rBtn);
+        }
+      } else {
+        triggerPop(triggerBtn);
+      }
+
+      const itemEl = $("streamList").querySelector(`[data-entry-key="${CSS.escape(entry.entryKey)}"], [data-exp-key="${CSS.escape(entry.entryKey)}"]`);
+      if (wasStarred && state.view.type === "smart" && state.view.id === "starred" && itemEl && !state.readingEntryKey) {
+        dismissStreamItem(itemEl);
+      } else {
+        patchStreamItemDom(entry.entryKey);
+      }
+      renderTopBar();
+
+      // Background Continuum persistence with clean rollback on failure
+      try {
+        if (wasStarred) {
+          if (prevBm) state.bookmarks.set(entry.entryKey, prevBm);
+          await removeBookmark(entry.entryKey);
+          toast("已取消收藏");
+        } else {
+          state.bookmarks.delete(entry.entryKey);
+          await saveBookmark(entry);
+          toast("已收藏并归档全文至 Continuum", "ok");
+        }
+      } catch (err) {
+        if (wasStarred && prevBm) state.bookmarks.set(entry.entryKey, prevBm);
+        else state.bookmarks.delete(entry.entryKey);
+        patchStreamItemDom(entry.entryKey);
+        renderTopBar();
+        if (state.readingEntryKey === entry.entryKey) renderReader();
+        toast(`同步失败：${err.message}`, "err");
+      }
+    }
+
+    function moveCursor(delta) {
+      const nodes = [...$("streamList").querySelectorAll(".entry-row, .feed-card, .exp-item")];
+      if (!nodes.length) return;
+      const prev = state.cursorIdx >= 0 && nodes[state.cursorIdx] ? nodes[state.cursorIdx] : null;
+      const nextIdx = state.cursorIdx < 0
+        ? (delta > 0 ? 0 : nodes.length - 1)
+        : Math.max(0, Math.min(nodes.length - 1, state.cursorIdx + delta));
+      if (prev) prev.classList.remove("active-cursor");
+      state.cursorIdx = nextIdx;
+      const next = nodes[nextIdx];
+      if (next) {
+        next.classList.add("active-cursor");
+        next.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+    }
+
+    let progressRaf = 0;
+    function updateReadingProgress() {
+      if (state.refreshing) return;
+      const fill = $("progressFill");
+      if (!state.readingEntryKey) {
+        fill.classList.remove("reading-track");
+        fill.style.width = "0%";
+        return;
+      }
+      fill.classList.add("reading-track");
+      const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+      const pct = Math.max(0, Math.min(100, (window.scrollY / maxScroll) * 100));
+      fill.style.width = `${pct.toFixed(1)}%`;
+    }
+
+    function renderAll() {
+      renderTopBar();
+      renderFeedsDrawer();
+      if (state.readingEntryKey) {
+        state.streamDirty = true;
+        renderReader();
+      } else {
+        $("readerView").hidden = true;
+        $("streamView").hidden = false;
+        state.streamDirty = false;
+        renderStream();
+      }
+    }
+
+    function openLightbox(src, alt = "") {
+      if (!src) return;
+      $("lightboxImg").src = src;
+      $("lightboxImg").alt = alt;
+      $("lightboxAlt").textContent = alt;
+      $("lightboxOrigin").href = src;
+      $("lightbox").classList.add("open");
+    }
+
+    function closeLightbox() {
+      $("lightbox").classList.remove("open");
+    }
+
+    function openEntry(entryKey, { preserveQueue = false } = {}) {
+      const enteringFromStream = !state.readingEntryKey;
+      if (enteringFromStream) {
+        state.savedScrollY = window.scrollY;
+        teardownExpandedScrollRead();
+        try {
+          history.pushState({ continuumRssReader: true, key: entryKey }, "");
+          readerHistoryPushed = true;
+        } catch {}
+      } else if (readerHistoryPushed) {
+        try { history.replaceState({ continuumRssReader: true, key: entryKey }, ""); } catch {}
+      }
+      if (!preserveQueue || !state.readingQueue.includes(entryKey)) {
+        state.readingQueue = getEntriesForView().map((x) => x.entryKey);
+      }
+      state.readingEntryKey = entryKey;
+      state.lastOpenedKey = entryKey;
+      const entry = findEntryByKey(entryKey);
+      if (entry && !isEntryRead(entry)) {
+        setEntryRead(entry, true);
+        patchStreamItemDom(entryKey);
+      }
+      window.scrollTo({ top: 0, behavior: "instant" });
+      renderTopBar();
+      renderReader();
+      const rv = $("readerView");
+      rv.classList.remove("zen-enter");
+      void rv.offsetWidth;
+      rv.classList.add("zen-enter");
+      requestAnimationFrame(updateReadingProgress);
+    }
+
+    function closeReader({ fromPopState = false } = {}) {
+      if (!fromPopState && readerHistoryPushed) {
+        readerHistoryPushed = false;
+        history.back();
+        return;
+      }
+      readerHistoryPushed = false;
+      closeLightbox();
+      const returnKey = state.lastOpenedKey;
+      const restoreY = state.savedScrollY || 0;
+      state.readingEntryKey = null;
+      state.readingQueue = [];
+      $("readerView").hidden = true;
+      $("streamView").hidden = false;
+      const layout = state.prefs.layout || "list";
+      document.querySelector(".main-shell").classList.toggle("wide-grid", layout === "grid");
+      updateReadingProgress();
+
+      if (state.streamDirty) {
+        state.streamDirty = false;
+        renderStream();
+      } else {
+        updateStreamHeaderCount();
+        setupExpandedScrollRead(layout === "expanded");
+      }
+      renderTopBar();
+
+      requestAnimationFrame(() => {
+        window.scrollTo({ top: restoreY, behavior: "instant" });
+        if (returnKey) {
+          const el = $("streamList").querySelector(`[data-entry-key="${CSS.escape(returnKey)}"], [data-exp-key="${CSS.escape(returnKey)}"]`);
+          if (el) {
+            const rect = el.getBoundingClientRect();
+            if (rect.top < 64 || rect.bottom > window.innerHeight - 24) {
+              el.scrollIntoView({ behavior: "smooth", block: "center" });
+            }
+            el.classList.remove("return-pulse");
+            void el.offsetWidth;
+            el.classList.add("return-pulse");
+          }
+        }
+      });
+    }
+
+    function openFeedsDrawer() {
+      renderFeedsDrawer();
+      $("drawerBackdrop").classList.add("open");
+      $("feedsDrawer").classList.add("open");
+    }
+
+    function closeFeedsDrawer() {
+      $("drawerBackdrop").classList.remove("open");
+      $("feedsDrawer").classList.remove("open");
+    }
+
+    /* ---------------- Modals ---------------- */
+
+    function openModal({ title, bodyHtml, buttons = [] }) {
+      $("modalTitle").textContent = title;
+      $("modalBody").innerHTML = bodyHtml;
+      const foot = $("modalFoot");
+      foot.innerHTML = "";
+      for (const b of buttons) {
+        const btn = document.createElement("button");
+        btn.className = `btn ${b.className || ""}`;
+        btn.textContent = b.label;
+        btn.onclick = b.onClick;
+        foot.appendChild(btn);
+      }
+      $("modalBackdrop").classList.add("open");
+    }
+
+    function closeModal() { $("modalBackdrop").classList.remove("open"); }
+
+    function openFeedModal(editingFeed = null) {
+      const catOptions = [...new Set(["未分类", ...state.categories.map((c) => c.name)])];
+      const currentCat = editingFeed ? getCategoryName(editingFeed.category_ref) : "未分类";
+
+      openModal({
+        title: editingFeed ? "编辑订阅源" : "添加 RSS 订阅",
+        bodyHtml: `
+          <div class="field">
+            <label>订阅源地址（RSS / Atom / JSON Feed）</label>
+            <input type="url" id="fUrl" placeholder="https://example.com/feed.xml" value="${escapeHtml(editingFeed?.feed_url || "")}" ${editingFeed ? "readonly" : ""} />
+          </div>
+          <div class="field">
+            <label>显示名称</label>
+            <input type="text" id="fName" placeholder="例如：科学空间" value="${escapeHtml(editingFeed?.name || "")}" />
+          </div>
+          <div class="field">
+            <label>分类（可直接输入新分类）</label>
+            <input type="text" id="fCat" list="catOptions" value="${escapeHtml(currentCat)}" />
+            <datalist id="catOptions">${catOptions.map((c) => `<option value="${escapeHtml(c)}"></option>`).join("")}</datalist>
+          </div>
+          <div class="field">
+            <label>网站主页（可选）</label>
+            <input type="url" id="fSite" placeholder="https://example.com" value="${escapeHtml(editingFeed?.site_url || "")}" />
+          </div>
+          <label class="field-check">
+            <input type="checkbox" id="fFavorite" ${editingFeed?.favorite ? "checked" : ""} />
+            <span>收藏此订阅源（自动将该源所有文章收录至 Continuum）</span>
+          </label>
+          <label class="field-check">
+            <input type="checkbox" id="fProxy" ${editingFeed?.use_proxy ? "checked" : ""} />
+            <span>始终通过 CORS 代理拉取（默认直连优先，失败自动回退代理）</span>
+          </label>
+        `,
+        buttons: [
+          ...(editingFeed ? [{
+            label: "删除此源",
+            className: "btn-danger",
+            onClick: async () => {
+              if (!confirm(`确定删除「${editingFeed.name}」吗？（已收藏文章会保留在 Continuum）`)) return;
+              try {
+                await removeFeed(editingFeed);
+                closeModal();
+                renderAll();
+                toast("已删除订阅源");
+              } catch (err) { toast(err.message, "err"); }
+            },
+          }] : []),
+          { label: "取消", onClick: closeModal },
+          {
+            label: editingFeed ? "保存" : "添加并抓取",
+            className: "btn-primary",
+            onClick: async () => {
+              try {
+                const wasFav = Boolean(editingFeed?.favorite);
+                const wantFav = $("fFavorite").checked;
+                const feed = await upsertFeed({
+                  name: $("fName").value, feed_url: $("fUrl").value, site_url: $("fSite").value,
+                  categoryName: $("fCat").value, use_proxy: $("fProxy").checked, favorite: wantFav, editingFeed,
+                });
+                closeModal();
+                renderAll();
+                if (!editingFeed && feed) {
+                  await refreshFeeds([feed]);
+                } else if (wantFav && !wasFav && feed) {
+                  autoArchiveFeed(feed, { fetchIfEmpty: true, silent: false });
+                } else {
+                  toast(editingFeed ? "已保存修改" : "已添加订阅源", "ok");
+                }
+              } catch (err) { toast(err.message, "err"); }
+            },
+          },
+        ],
+      });
+    }
+
+    function openShortcutsModal() {
+      openModal({
+        title: "快捷键",
+        bodyHtml: `
+          <div class="kbd-grid">
+            <div class="kbd-row"><span>下一篇</span><kbd>j</kbd></div>
+            <div class="kbd-row"><span>上一篇</span><kbd>k</kbd></div>
+            <div class="kbd-row"><span>打开选中文章</span><kbd>Enter</kbd></div>
+            <div class="kbd-row"><span>返回文章流</span><kbd>Esc</kbd></div>
+            <div class="kbd-row"><span>切换已读 / 未读</span><kbd>m</kbd></div>
+            <div class="kbd-row"><span>收藏到 Continuum</span><kbd>s</kbd></div>
+            <div class="kbd-row"><span>打开原文</span><kbd>o</kbd></div>
+            <div class="kbd-row"><span>刷新订阅</span><kbd>r</kbd></div>
+            <div class="kbd-row"><span>搜索</span><kbd>/</kbd></div>
+            <div class="kbd-row"><span>打开订阅源抽屉</span><kbd>f</kbd></div>
+          </div>`,
+        buttons: [{ label: "关闭", className: "btn-primary", onClick: closeModal }],
+      });
+    }
+
+    async function loadStarterFeeds() {
+      for (const f of SAMPLE_STARTER_FEEDS) {
+        await upsertFeed({ ...f, categoryName: f.category, use_proxy: false });
+      }
+      renderAll();
+      await refreshFeeds();
+    }
+
+    /* ---------------- Event Wiring ---------------- */
+
+    function wireEvents() {
+      // Static SVG icons
+      $("btnSearchToggle").innerHTML = IC.search;
+      $("btnRefresh").innerHTML = IC.refresh;
+      $("btnShortcuts").innerHTML = IC.kbd;
+      $("btnLogout").innerHTML = IC.logout;
+      $("btnCloseDrawer").innerHTML = IC.x;
+      $("modalClose").innerHTML = IC.x;
+      $("searchIconSlot").innerHTML = IC.search;
+
+      $("btnHome").onclick = () => {
+        readerHistoryPushed = false;
+        state.view = { type: "smart", id: "unread" };
+        state.readingEntryKey = null;
+        state.cursorIdx = -1;
+        updateReadingProgress();
+        renderAll();
+      };
+
+      $("topNav").addEventListener("click", (e) => {
+        if (e.target.closest("#btnOpenFeeds")) { openFeedsDrawer(); return; }
+        const tab = e.target.closest("[data-tab]");
+        if (!tab) return;
+        readerHistoryPushed = false;
+        state.view = { type: "smart", id: tab.dataset.tab };
+        state.readingEntryKey = null;
+        state.visibleLimit = PAGE_SIZE;
+        state.cursorIdx = -1;
+        updateReadingProgress();
+        renderAll();
+      });
+
+      $("btnSearchToggle").onclick = () => {
+        if (state.readingEntryKey) closeReader();
+        state.searchOpen = !state.searchOpen;
+        $("searchStrip").hidden = !state.searchOpen && !state.searchQuery;
+        if (state.searchOpen) $("searchInput").focus();
+      };
+      $("searchInput").addEventListener("input", (e) => {
+        state.searchQuery = e.target.value;
+        state.visibleLimit = PAGE_SIZE;
+        renderStream();
+      });
+      $("btnClearSearch").onclick = () => {
+        state.searchQuery = "";
+        state.searchOpen = false;
+        $("searchInput").value = "";
+        renderStream();
+      };
+
+      $("btnRefresh").onclick = () => {
+        if (state.view.type === "feed") {
+          const f = state.feeds.find((x) => x.local_id === state.view.id);
+          if (f) return refreshFeeds([f]);
+        }
+        if (state.view.type === "cat") {
+          const fs = state.feeds.filter((x) => (x.category_ref || "__uncat__") === state.view.id);
+          if (fs.length) return refreshFeeds(fs);
+        }
+        refreshFeeds();
+      };
+
+      $("btnTheme").onclick = () => {
+        state.prefs.theme = state.prefs.theme === "dark" ? "light" : "dark";
+        persistPrefs();
+      };
+      $("btnShortcuts").onclick = openShortcutsModal;
+      $("btnLogout").onclick = async () => {
+        if (!confirm("确定退出当前 Continuum 登录吗？")) return;
+        await logoutToGate();
+      };
+
+      // Stream interactions (in-place tactile updates, zero full-DOM flicker)
+      $("streamList").addEventListener("click", (e) => {
+        const expImg = e.target.closest(".exp-content img");
+        if (expImg && expImg.src) {
+          e.stopPropagation();
+          openLightbox(expImg.src, expImg.alt || "");
+          return;
+        }
+        const qRead = e.target.closest("[data-q-read]");
+        if (qRead) {
+          e.stopPropagation();
+          const entry = findEntryByKey(qRead.dataset.qRead);
+          const itemEl = qRead.closest(".entry-row, .feed-card, .exp-item");
+          if (entry) toggleReadInPlace(entry, itemEl);
+          return;
+        }
+        const qStar = e.target.closest("[data-q-star]");
+        if (qStar) {
+          e.stopPropagation();
+          const entry = findEntryByKey(qStar.dataset.qStar);
+          if (entry) toggleStarOptimistic(entry, qStar);
+          return;
+        }
+        if (e.target.closest("a")) return;
+        const row = e.target.closest("[data-entry-key]");
+        if (row) openEntry(row.dataset.entryKey);
+      });
+
+      $("readerView").addEventListener("click", (e) => {
+        const img = e.target.closest(".prose img");
+        if (img && img.src) {
+          e.preventDefault();
+          e.stopPropagation();
+          openLightbox(img.src, img.alt || "");
+        }
+      });
+
+      $("lightbox").onclick = (e) => {
+        if (e.target !== $("lightboxOrigin")) closeLightbox();
+      };
+
+      // Drawer interactions
+      $("drawerBackdrop").onclick = closeFeedsDrawer;
+      $("btnCloseDrawer").onclick = closeFeedsDrawer;
+      $("btnAddFeed").onclick = () => { closeFeedsDrawer(); openFeedModal(null); };
+      $("btnImportOpml").onclick = () => $("opmlFileInput").click();
+      $("btnExportOpml").onclick = exportOpmlXml;
+      $("opmlFileInput").onchange = async (e) => {
+        const file = e.target.files?.[0];
+        e.target.value = "";
+        if (!file) return;
+        closeFeedsDrawer();
+        try { await importOpmlXml(await file.text()); } catch (err) { toast(err.message, "err"); }
+      };
+
+      $("drawerBody").addEventListener("click", (e) => {
+        const fav = e.target.closest("[data-d-fav]");
+        if (fav) {
+          e.stopPropagation();
+          const f = state.feeds.find((x) => x.local_id === fav.dataset.dFav);
+          if (f) toggleFeedFavorite(f, fav);
+          return;
+        }
+        const ref = e.target.closest("[data-d-refresh]");
+        if (ref) {
+          e.stopPropagation();
+          const f = state.feeds.find((x) => x.local_id === ref.dataset.dRefresh);
+          closeFeedsDrawer();
+          if (f) refreshFeeds([f]);
+          return;
+        }
+        const ed = e.target.closest("[data-d-edit]");
+        if (ed) {
+          e.stopPropagation();
+          const f = state.feeds.find((x) => x.local_id === ed.dataset.dEdit);
+          closeFeedsDrawer();
+          if (f) openFeedModal(f);
+          return;
+        }
+        const pf = e.target.closest("[data-pick-feed]");
+        if (pf) {
+          readerHistoryPushed = false;
+          state.view = { type: "feed", id: pf.dataset.pickFeed };
+          state.readingEntryKey = null;
+          state.cursorIdx = -1;
+          updateReadingProgress();
+          closeFeedsDrawer();
+          renderAll();
+          return;
+        }
+        const pc = e.target.closest("[data-pick-cat]");
+        if (pc) {
+          readerHistoryPushed = false;
+          state.view = { type: "cat", id: pc.dataset.pickCat };
+          state.readingEntryKey = null;
+          state.cursorIdx = -1;
+          updateReadingProgress();
+          closeFeedsDrawer();
+          renderAll();
+        }
+      });
+
+      $("modalClose").onclick = closeModal;
+      $("modalBackdrop").addEventListener("click", (e) => { if (e.target === $("modalBackdrop")) closeModal(); });
+
+      // Keyboard navigation
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          if ($("lightbox").classList.contains("open")) return closeLightbox();
+          if ($("modalBackdrop").classList.contains("open")) return closeModal();
+          if ($("feedsDrawer").classList.contains("open")) return closeFeedsDrawer();
+          if (document.activeElement?.tagName === "INPUT" || document.activeElement?.tagName === "TEXTAREA") {
+            document.activeElement.blur();
+            return;
+          }
+          if (state.readingEntryKey) closeReader();
+          return;
+        }
+        const tag = document.activeElement?.tagName;
+        if (!$("authGate").hidden || tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || $("modalBackdrop").classList.contains("open")) return;
+        if (e.metaKey || e.ctrlKey || e.altKey) return;
+
+        const entries = getEntriesForView();
+        if (state.readingEntryKey) {
+          const queue = state.readingQueue.length ? state.readingQueue : entries.map((x) => x.entryKey);
+          const idx = queue.indexOf(state.readingEntryKey);
+          if (e.key === "j" && idx >= 0 && idx < queue.length - 1) { e.preventDefault(); openEntry(queue[idx + 1], { preserveQueue: true }); }
+          else if (e.key === "k" && idx > 0) { e.preventDefault(); openEntry(queue[idx - 1], { preserveQueue: true }); }
+          else if (e.key === "s") { e.preventDefault(); $("btnReaderStar")?.click(); }
+          else if (e.key === "m") { e.preventDefault(); $("btnReaderRead")?.click(); }
+          else if (e.key === "o") {
+            const cur = findEntryByKey(state.readingEntryKey);
+            if (cur?.link) window.open(cur.link, "_blank", "noopener,noreferrer");
+          }
+          return;
+        }
+
+        if (e.key === "j") {
+          e.preventDefault();
+          moveCursor(1);
+        } else if (e.key === "k") {
+          e.preventDefault();
+          moveCursor(-1);
+        } else if (e.key === "Enter" && state.cursorIdx >= 0) {
+          const curNode = $("streamList").querySelectorAll(".entry-row, .feed-card, .exp-item")[state.cursorIdx];
+          const key = curNode?.dataset.entryKey || curNode?.dataset.expKey;
+          if (key) { e.preventDefault(); openEntry(key); }
+        } else if (e.key === "s" && state.cursorIdx >= 0) {
+          const curNode = $("streamList").querySelectorAll(".entry-row, .feed-card, .exp-item")[state.cursorIdx];
+          const key = curNode?.dataset.entryKey || curNode?.dataset.expKey;
+          const entry = findEntryByKey(key);
+          if (entry) { e.preventDefault(); toggleStarOptimistic(entry, curNode.querySelector("[data-q-star]")); }
+        } else if (e.key === "m" && state.cursorIdx >= 0) {
+          const curNode = $("streamList").querySelectorAll(".entry-row, .feed-card, .exp-item")[state.cursorIdx];
+          const key = curNode?.dataset.entryKey || curNode?.dataset.expKey;
+          const entry = findEntryByKey(key);
+          if (entry) { e.preventDefault(); toggleReadInPlace(entry, curNode); }
+        } else if (e.key === "r") {
+          e.preventDefault();
+          $("btnRefresh").click();
+        } else if (e.key === "/") {
+          e.preventDefault();
+          state.searchOpen = true;
+          $("searchStrip").hidden = false;
+          $("searchInput").focus();
+        } else if (e.key === "f") {
+          e.preventDefault();
+          openFeedsDrawer();
+        } else if (e.key === "?") {
+          e.preventDefault();
+          openShortcutsModal();
+        }
+      });
+
+      window.addEventListener("scroll", () => {
+        if (!state.readingEntryKey || progressRaf) return;
+        progressRaf = requestAnimationFrame(() => {
+          progressRaf = 0;
+          updateReadingProgress();
+        });
+      }, { passive: true });
+
+      window.addEventListener("resize", () => requestAnimationFrame(positionNavIndicator), { passive: true });
+
+      // Touch swipe-right back gesture inside Reading View
+      let touchStartX = 0, touchStartY = 0;
+      $("readerView").addEventListener("touchstart", (e) => {
+        if (e.touches.length !== 1) return;
+        touchStartX = e.touches[0].clientX;
+        touchStartY = e.touches[0].clientY;
+      }, { passive: true });
+      $("readerView").addEventListener("touchend", (e) => {
+        if (!state.readingEntryKey || !e.changedTouches.length) return;
+        const dx = e.changedTouches[0].clientX - touchStartX;
+        const dy = Math.abs(e.changedTouches[0].clientY - touchStartY);
+        if (dx > 72 && dy < 44) closeReader();
+      }, { passive: true });
+
+      window.addEventListener("popstate", () => {
+        if ($("lightbox").classList.contains("open")) {
+          closeLightbox();
+          return;
+        }
+        if (state.readingEntryKey) {
+          closeReader({ fromPopState: true });
+        }
+      });
+
+      window.addEventListener("visibilitychange", async () => {
+        if (document.visibilityState === "hidden" && readStateFlushTimer && continuum.isRemote()) {
+          clearTimeout(readStateFlushTimer);
+          readStateFlushTimer = null;
+          continuum.setKv("read_state", state.readState).catch(() => {});
+        } else if (document.visibilityState === "visible" && continuum.isRemote() && !state.syncing && !state.refreshing) {
+          if (Date.now() - lastVisibilitySyncAt > VISIBILITY_SYNC_INTERVAL_MS) {
+            lastVisibilitySyncAt = Date.now();
+            try {
+              const remoteRead = await continuum.getKv("read_state");
+              if (remoteRead) {
+                mergeReadState(remoteRead);
+                saveLocalSnapshot();
+                renderTopBar();
+                if (!state.readingEntryKey) {
+                  for (const e of state.entries) patchStreamItemDom(e.entryKey);
+                }
+              }
+            } catch {}
+          }
+        }
+      });
+    }
+
+    /* ---------------- Strict Auth Gate Flow (Direct to opi Continuum) ---------------- */
+
+    function showAuthLoading(text = "正在验证 Continuum 会话…") {
+      $("appShell").hidden = true;
+      $("authGate").hidden = false;
+      $("authFormBox").hidden = true;
+      $("authLoadingBox").hidden = false;
+      $("authLoadingText").textContent = text;
+    }
+
+    function showAuthGate(errorMsg = "") {
+      document.title = "Continuum.";
+      $("appShell").hidden = true;
+      $("authGate").hidden = false;
+      $("authLoadingBox").hidden = true;
+      $("authFormBox").hidden = false;
+      $("gateOAuthBtn").disabled = false;
+      if (errorMsg) {
+        $("authError").textContent = errorMsg;
+        $("authError").hidden = false;
+      } else {
+        $("authError").hidden = true;
+      }
+    }
+
+    async function enterAuthenticatedApp() {
+      showAuthLoading("正在从 Continuum 加载订阅与收藏…");
+      const [cachedEntries, cachedMeta] = await Promise.all([
+        entryCache.getAllEntries().catch(() => []),
+        entryCache.getAllFeedMeta().catch(() => []),
+      ]);
+      state.entries = cachedEntries.sort((a, b) => b.publishedTs - a.publishedTs);
+      for (const m of cachedMeta) state.feedMeta.set(m.feedKey, m);
+
+      await syncFromContinuum({ silent: true, throwOnError: true });
+      $("authGate").hidden = true;
+      $("appShell").hidden = false;
+      renderAll();
+
+      // Auto silent refresh if cache is empty or stale (> 15 min since last fetch)
+      if (state.feeds.length > 0) {
+        let newestFetch = 0;
+        for (const m of state.feedMeta.values()) {
+          if ((m.lastFetchedAt || 0) > newestFetch) newestFetch = m.lastFetchedAt;
+        }
+        if (state.entries.length === 0 || Date.now() - newestFetch > AUTO_REFRESH_INTERVAL_MS) {
+          refreshFeeds(null, { silent: true });
+        }
+      }
+    }
+
+    function registerInlinePwaManifest() {
+      if (!window.location.protocol.startsWith("http")) return;
+      try {
+        const iconSvg = "data:image/svg+xml," + encodeURIComponent(
+          "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'><rect width='512' height='512' rx='112' fill='#111111'/><text x='256' y='340' text-anchor='middle' font-family='-apple-system,sans-serif' font-size='250' font-weight='800' fill='#ffffff'>C.</text></svg>"
+        );
+        const manifest = {
+          name: "Continuum RSS",
+          short_name: "Continuum.",
+          start_url: `${window.location.origin}${window.location.pathname}`,
+          display: "standalone",
+          background_color: "#ffffff",
+          theme_color: "#111111",
+          icons: [{ src: iconSvg, sizes: "512x512", type: "image/svg+xml", purpose: "any maskable" }],
+        };
+        const blob = new Blob([JSON.stringify(manifest)], { type: "application/manifest+json" });
+        const link = document.createElement("link");
+        link.rel = "manifest";
+        link.href = URL.createObjectURL(blob);
+        document.head.appendChild(link);
+      } catch {}
+    }
+
+    async function logoutToGate() {
+      teardownExpandedScrollRead();
+      readerHistoryPushed = false;
+      await continuum.disconnect();
+      state.categories = [];
+      state.feeds = [];
+      state.bookmarks = new Map();
+      state.archivedBookmarks = new Map();
+      state.readingEntryKey = null;
+      state.readingQueue = [];
+      closeFeedsDrawer();
+      closeModal();
+      showAuthGate();
+      toast("已退出登录");
+    }
+
+    function wireAuthGate() {
+      $("authSpinner").innerHTML = IC.refresh;
+      $("gateLockIcon").innerHTML = IC.lock;
+      $("authSubtitle").textContent = `极简个人 RSS 阅读流 · 直连 ${new URL(CONTINUUM_URL).host}`;
+
+      $("gateThemeBtn").onclick = () => {
+        state.prefs.theme = state.prefs.theme === "dark" ? "light" : "dark";
+        saveLocalSnapshot();
+        applyPrefs();
+      };
+
+      $("gateOAuthBtn").onclick = async () => {
+        $("authError").hidden = true;
+        $("gateOAuthBtn").disabled = true;
+        try {
+          await continuum.startOAuthLogin();
+        } catch (err) {
+          showAuthGate(err.message);
+        }
+      };
+    }
+
+    /* ---------------- Boot ---------------- */
+
+    async function boot() {
+      registerInlinePwaManifest();
+      loadLocalSnapshot();
+      applyPrefs();
+      wireAuthGate();
+      wireEvents();
+
+      const qs = new URLSearchParams(window.location.search);
+      showAuthLoading(qs.has("code") ? "正在完成 Continuum OAuth 授权…" : `正在连接 ${new URL(CONTINUUM_URL).host}…`);
+      try {
+        const ok = await continuum.bootstrapAuth();
+        if (ok) {
+          await enterAuthenticatedApp();
+          if (qs.has("code")) toast("已通过 Passkey 登录 Continuum", "ok");
+        } else {
+          showAuthGate();
+        }
+      } catch (err) {
+        await continuum.disconnect().catch(() => {});
+        showAuthGate(`登录未完成：${err.message}`);
+      }
+    }
+
+    boot();
+  </script>
+</body>
+</html>

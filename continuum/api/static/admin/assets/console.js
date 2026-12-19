@@ -309,7 +309,7 @@ function showPage(page) {
 }
 
 function closeAllDropdowns() {
-  for (const [btnId, menuId] of [["user-menu-btn", "user-dropdown"], ["role-filter-trigger", "role-filter-menu"]]) {
+  for (const [btnId, menuId] of [["user-menu-btn", "user-dropdown"]]) {
     const menu = $(menuId);
     const trigger = $(btnId);
     if (menu) menu.hidden = true;
@@ -3861,19 +3861,7 @@ function updateRecordsHeader() {
   $("schema").disabled = !selectedTable();
 }
 
-function syncRoleChipsUI() {
-  for (const item of document.querySelectorAll("#role-filter-menu [data-role-filter]")) {
-    item.classList.toggle("active", (item.dataset.roleFilter || "") === recordRoleFilter);
-  }
-  const badge = $("active-role-badge");
-  const trigger = $("role-filter-trigger");
-  if (trigger) trigger.classList.toggle("has-filter", Boolean(recordRoleFilter));
-  if (badge) {
-    badge.hidden = !recordRoleFilter;
-    badge.textContent = recordRoleFilter ? "role: " + recordRoleFilter + " ×" : "";
-    badge.title = recordRoleFilter ? "点击清除角色筛选" : "";
-  }
-}
+function syncRoleChipsUI() {}
 
 function syncBulkbar() {
   const count = selectedRecordIds.size;
@@ -4173,7 +4161,6 @@ function renderRecords(result, table) {
       : [
           { label: "domain", icon: "folder", cls: "min-width", sortKey: null },
           { label: "kind", icon: "table", cls: "min-width", sortKey: null },
-          { label: "role", icon: "layers", cls: "min-width", sortKey: null },
           { label: "summary", icon: "text", cls: "", sortKey: null },
         ]),
     { label: "occurred_at", icon: "calendar", cls: "min-width", sortKey: "occurred_at" },
@@ -4272,12 +4259,6 @@ function renderRecords(result, table) {
       : [
           (() => { const td = el("td", "", "min-width"); td.append(el("span", record.domain, "label label-id")); return td; })(),
           (() => { const td = el("td", "", "min-width"); td.append(el("span", record.kind, "label label-muted")); return td; })(),
-          (() => {
-            const td = el("td", "", "min-width");
-            const cls = record.role === "fact" ? "label-info" : record.role === "entity" ? "label-success" : "label-muted";
-            td.append(el("span", record.role, "label " + cls));
-            return td;
-          })(),
           formatCellValue(recordPreviewText(record)),
         ];
 
@@ -4622,7 +4603,6 @@ function inspectRecord(initialRecord) {
       const metaRows = [
         ["记录 ID", createIdPill(record.entity_id, "复制记录 ID")],
         ["数据表", el("span", record.domain + " / " + record.kind, "label label-id")],
-        ["角色", el("span", record.role, "label label-info")],
         ["修订版本", "r" + record.revision + "  (Vault v" + record.archive_version + ")"],
         ["发生时间", formatFullDate(record.occurred_at)],
       ];
@@ -4824,7 +4804,6 @@ function openNewRecord() {
       const payload = {
         domain: fields.domain.value.trim(),
         kind: fields.kind.value.trim(),
-        role: fields.role.value,
         summary: fields.summary.value.trim(),
         data: dataObj,
       };

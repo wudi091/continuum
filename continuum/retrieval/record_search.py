@@ -54,6 +54,7 @@ def fallback_search(
     intent_source: Literal["literal", "model", "template"] | None = None,
     domains: list[str] | None = None,
     roles: list[RecordRole] | None = None,
+    exclude_tables: list[tuple[str, str]] | None = None,
     kind: str | None = None,
     tags: list[str] | None = None,
     archive_version: int | None = None,
@@ -101,6 +102,7 @@ def fallback_search(
     scope_args: dict[str, Any] = dict(
         domains=domains,
         roles=roles,
+        exclude_tables=exclude_tables,
         event_type=kind,
         tags=tags,
         start=None if time_windows else req_start,
