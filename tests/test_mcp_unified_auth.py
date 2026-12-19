@@ -957,3 +957,136 @@ def test_mcp_per_app_writable_domains_crud_schema_validation_and_isolation(tmp_p
         }).json()["result"]
         assert denied_after["isError"] is True and "Permission denied" in denied_after["content"][0]["text"]
 
+
+def test_mcp_table_write_guards_and_burst_limiter(tmp_path, monkeypatch):
+    """Verify reference_only table default lock, per-table writable_tables allowlist, and runaway burst guard."""
+    app = create_backend_app(tmp_path / "data", admin_token="adm", enable_semantic_search=False)
+    with TestClient(app) as client:
+        hdr = {"Authorization": "Bearer adm"}
+        client.put("/v1/apps/opengym/installation", headers=hdr, json={
+            "name": "OpenGym",
+            "domain": "workout",
+            "tables": {
+                "routine": {
+                    "description": "训练计划",
+                    "data_schema": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]},
+                },
+                "exercise": {
+                    "description": "用户自定义动作",
+                    "data_schema": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]},
+                },
+                "exercise_catalog": {
+                    "description": "标准动作目录",
+                    "reference_only": True,
+                    "data_schema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]},
+                },
+            },
+        }).raise_for_status()
+
+        # Seed one reference_only catalog item and one routine as admin
+        client.post("/v1/records", headers=hdr, json={
+            "domain": "workout", "kind": "exercise_catalog", "entity_id": "cat_0025",
+            "summary": "0025 杠铃卧推", "data": {"id": "0025"},
+        }).raise_for_status()
+        client.post("/v1/records", headers=hdr, json={
+            "domain": "workout", "kind": "routine", "entity_id": "rt_pull",
+            "summary": "拉日", "data": {"name": "拉日"},
+        }).raise_for_status()
+
+        # Create MCP client with writable_domains=["workout"] (no explicit writable_tables yet)
+        created = client.post("/v1/apps", headers=hdr, json={
+            "app_id": "coach_guard", "name": "Coach Guard", "client_kind": "mcp",
+            "allowed_domains": ["workout"], "writable_domains": ["workout"],
+            "max_privacy_level": 1, "can_write": True, "issue_service_token": True,
+        })
+        created.raise_for_status()
+        token = created.json()["api_token"]
+
+        # 1. list_schemas marks reference_only table as writable=False by default
+        sch_res = _mcp_call(client, token, {
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "list_schemas", "arguments": {"domains": ["workout"]}},
+        }).json()["result"]
+        sch_data = json.loads(sch_res["content"][0]["text"])
+        by_kind = {t["kind"]: t for t in sch_data["tables"]}
+        assert by_kind["routine"]["writable"] is True
+        assert by_kind["exercise"]["writable"] is True
+        assert by_kind["exercise_catalog"]["writable"] is False
+        assert "reference_only" in by_kind["exercise_catalog"]["write_protected_reason"]
+
+        # 2. Mutating reference_only table (add / update / delete) is blocked by default!
+        for call_id, tool_name, arguments in [
+            (2, "add", {"domain": "workout", "kind": "exercise_catalog", "content": "hack", "data": {"id": "9999"}}),
+            (3, "update", {"entity_id": "cat_0025", "content": "tamper"}),
+            (4, "delete", {"entity_id": "cat_0025"}),
+        ]:
+            res = _mcp_call(client, token, {
+                "jsonrpc": "2.0", "id": call_id, "method": "tools/call",
+                "params": {"name": tool_name, "arguments": arguments},
+            }).json()["result"]
+            assert res["isError"] is True and "reference_only" in res["content"][0]["text"]
+
+        # 3. Restrict writable_tables to ONLY workout/routine -> exercise is now blocked, routine & own space allowed
+        upd = client.patch("/v1/apps/coach_guard", headers=hdr, json={
+            "writable_tables": ["workout/routine"],
+        })
+        upd.raise_for_status()
+        assert upd.json()["app"]["writable_tables"] == ["workout/routine"]
+
+        sch_after = json.loads(_mcp_call(client, token, {
+            "jsonrpc": "2.0", "id": 5, "method": "tools/call",
+            "params": {"name": "list_schemas", "arguments": {"domains": ["workout"]}},
+        }).json()["result"]["content"][0]["text"])
+        by_kind2 = {t["kind"]: t for t in sch_after["tables"]}
+        assert by_kind2["routine"]["writable"] is True
+        assert by_kind2["exercise"]["writable"] is False
+        assert by_kind2["exercise_catalog"]["writable"] is False
+
+        denied_ex = _mcp_call(client, token, {
+            "jsonrpc": "2.0", "id": 6, "method": "tools/call",
+            "params": {"name": "add", "arguments": {
+                "domain": "workout", "kind": "exercise", "content": "spam", "data": {"name": "spam"},
+            }},
+        }).json()["result"]
+        assert denied_ex["isError"] is True and "writable_tables" in denied_ex["content"][0]["text"]
+
+        # Routine update succeeds
+        ok_rt = _mcp_call(client, token, {
+            "jsonrpc": "2.0", "id": 7, "method": "tools/call",
+            "params": {"name": "update", "arguments": {
+                "entity_id": "rt_pull", "content": "拉日 · 更新", "data": {"name": "拉日 · 更新"},
+            }},
+        }).json()["result"]
+        assert not ok_rt.get("isError")
+
+        # Own caller space write still succeeds
+        ok_own = _mcp_call(client, token, {
+            "jsonrpc": "2.0", "id": 8, "method": "tools/call",
+            "params": {"name": "add", "arguments": {"content": "教练备忘录", "idempotency_key": "memo-1"}},
+        }).json()["result"]
+        assert not ok_own.get("isError")
+
+        # 4. Runaway burst write guard stops bulk spam across separate HTTP requests!
+        monkeypatch.setenv("CONTINUUM_MCP_WRITE_BURST_LIMIT", "3")
+        # Already did 2 mutations (id=7, id=8); idempotent retry of memo-1 must NOT consume burst quota
+        dedup = _mcp_call(client, token, {
+            "jsonrpc": "2.0", "id": 9, "method": "tools/call",
+            "params": {"name": "add", "arguments": {"content": "教练备忘录", "idempotency_key": "memo-1"}},
+        }).json()["result"]
+        assert not dedup.get("isError") and json.loads(dedup["content"][0]["text"])["status"] == "duplicate_ignored"
+
+        # 3rd mutation succeeds
+        third = _mcp_call(client, token, {
+            "jsonrpc": "2.0", "id": 10, "method": "tools/call",
+            "params": {"name": "add", "arguments": {"content": "第3次写入"}},
+        }).json()["result"]
+        assert not third.get("isError")
+
+        # 4th mutation hits burst limiter and gets blocked + audited
+        fourth = _mcp_call(client, token, {
+            "jsonrpc": "2.0", "id": 11, "method": "tools/call",
+            "params": {"name": "add", "arguments": {"content": "第4次失控批量写入"}},
+        }).json()["result"]
+        assert fourth["isError"] is True and "burst limit" in fourth["content"][0]["text"]
+
+

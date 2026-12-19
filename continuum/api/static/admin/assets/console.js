@@ -1582,6 +1582,7 @@ function buildSelectChevron() {
 function buildMcpPermissionMatrix({
   initialAllowed,
   initialWritable,
+  initialWritableTables = null,
   initialCanWrite,
   getPrivacyLevel,
   getClientId,
@@ -1629,8 +1630,21 @@ function buildMcpPermissionMatrix({
 
   const listEl = el("div", "", "app-perm-list");
   const rowRefs = new Map();
+  const initialTablesSet = Array.isArray(initialWritableTables) ? new Set(initialWritableTables) : null;
+  const tableChecks = new Map(); // dom -> Map(tid -> { cb, refOnly })
+
+  function tablesForDomain(dom) {
+    return (tables || [])
+      .filter((t) => t.domain === dom)
+      .sort((a, b) => {
+        const ra = a.definition?.reference_only ? 1 : 0;
+        const rb = b.definition?.reference_only ? 1 : 0;
+        return ra - rb || a.kind.localeCompare(b.kind);
+      });
+  }
 
   function renderRow(dom) {
+    const group = el("div", "", "app-perm-group");
     const row = el("div", "", "app-perm-row");
     const nameEl = el("span", dom, "app-perm-name");
     const seg = el("div", "", "perm-seg");
@@ -1649,8 +1663,45 @@ function buildMcpPermissionMatrix({
       btns[mode] = b;
     }
     row.append(nameEl, seg);
-    listEl.append(row);
-    rowRefs.set(dom, { row, btns });
+    group.append(row);
+
+    const domTables = tablesForDomain(dom);
+    let tablesBox = null;
+    if (domTables.length) {
+      tablesBox = el("div", "", "app-perm-tables");
+      tablesBox.append(el("span", "允许写入的表：", "app-perm-tables-label"));
+      const pills = el("div", "", "app-perm-tables-pills");
+      const domMap = tableChecks.get(dom) || new Map();
+      tableChecks.set(dom, domMap);
+      for (const tbl of domTables) {
+        const tid = dom + "/" + tbl.kind;
+        const refOnly = Boolean(tbl.definition?.reference_only);
+        const pill = el("label", "", "table-perm-pill" + (refOnly ? " is-ref" : ""));
+        const cb = el("input");
+        cb.type = "checkbox";
+        cb.disabled = disabled;
+        if (domMap.has(tid)) {
+          cb.checked = domMap.get(tid).cb.checked;
+        } else if (initialTablesSet !== null) {
+          cb.checked = initialTablesSet.has(tid);
+        } else {
+          cb.checked = !refOnly;
+        }
+        cb.addEventListener("change", () => {
+          if (onChange) onChange();
+        });
+        pill.append(cb, el("span", tbl.kind, "mono"));
+        if (refOnly) pill.append(el("span", "参考表", "table-perm-ref-tag"));
+        if (tbl.definition?.description) pill.title = tbl.definition.description;
+        pills.append(pill);
+        domMap.set(tid, { cb, refOnly });
+      }
+      tablesBox.append(pills);
+      group.append(tablesBox);
+    }
+
+    listEl.append(group);
+    rowRefs.set(dom, { row: group, btns, tablesBox });
   }
 
   const emptyEl = el("div", "暂无已安装 App，可点右上角「+ 添加空间」", "help-block");
@@ -1743,7 +1794,7 @@ function buildMcpPermissionMatrix({
     // Remove selfId row if user typed an existing domain name into client ID
     if (selfId && rowRefs.has(selfId)) rebuildList();
 
-    for (const [dom, { btns }] of rowRefs.entries()) {
+    for (const [dom, { btns, tablesBox }] of rowRefs.entries()) {
       let cur = modes.get(dom) || "none";
       if (l2 && cur === "write") {
         cur = "read";
@@ -1758,6 +1809,9 @@ function buildMcpPermissionMatrix({
       btns.write.disabled = disabled || l2;
       for (const m of ["none", "read", "write"]) {
         btns[m].classList.toggle("is-active", cur === m);
+      }
+      if (tablesBox) {
+        tablesBox.hidden = l2 || cur !== "write";
       }
     }
 
@@ -1804,9 +1858,24 @@ function buildMcpPermissionMatrix({
       }
       const allowed_domains = allCb.checked ? null : readable.sort();
       const can_write = !l2 && (writable.length > 0 || ownSpaceChecked);
+      let writable_tables = null;
+      if (can_write && writable.length > 0) {
+        const picked = [];
+        let hasAnyTableConfig = false;
+        for (const dom of writable) {
+          const domMap = tableChecks.get(dom);
+          if (!domMap || !domMap.size) continue;
+          hasAnyTableConfig = true;
+          for (const [tid, { cb }] of domMap.entries()) {
+            if (cb.checked) picked.push(tid);
+          }
+        }
+        if (hasAnyTableConfig) writable_tables = picked.sort();
+      }
       return {
         allowed_domains,
         writable_domains: can_write ? writable.sort() : [],
+        writable_tables,
         can_write,
       };
     },
@@ -2592,6 +2661,7 @@ function openNewMcpClientDialog() {
           client_kind: "mcp",
           allowed_domains: perm.allowed_domains,
           writable_domains: perm.writable_domains,
+          writable_tables: perm.writable_tables,
           allowed_mcp_tools: toolSelector.readTools(),
           max_privacy_level: Number(privSel.value),
           can_write: perm.can_write,
@@ -2715,6 +2785,7 @@ function inspectMcpClient(initialClient) {
       permMatrix = buildMcpPermissionMatrix({
         initialAllowed: cli.allowed_domains,
         initialWritable: cli.writable_domains ?? [],
+        initialWritableTables: cli.writable_tables ?? null,
         initialCanWrite: Boolean(cli.can_write),
         getPrivacyLevel: () => Number(privSel.value),
         getClientId: () => cli.app_id,
@@ -2748,6 +2819,7 @@ function inspectMcpClient(initialClient) {
               name: nameIn.value.trim(),
               allowed_domains: perm.allowed_domains,
               writable_domains: perm.writable_domains,
+              writable_tables: perm.writable_tables,
               allowed_mcp_tools: toolSelector.readTools(),
               max_privacy_level: Number(privSel.value),
               can_write: perm.can_write,

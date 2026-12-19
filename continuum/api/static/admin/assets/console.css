@@ -2222,17 +2222,67 @@ dialog.overlay-panel::backdrop {
   background: var(--surfaceColor);
 }
 
+.app-perm-group {
+  border-top: 1px solid var(--surfaceAlt2Color);
+}
+
+.app-perm-group:first-child {
+  border-top: none;
+}
+
 .app-perm-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   padding: 8px 12px;
-  border-top: 1px solid var(--surfaceAlt2Color);
 }
 
-.app-perm-row:first-child {
-  border-top: none;
+.app-perm-tables {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 6px 12px 10px 12px;
+  background: var(--surfaceAlt1Color);
+  border-top: 1px dashed var(--surfaceAlt2Color);
+}
+
+.app-perm-tables-label {
+  font-size: var(--xsFontSize);
+  color: var(--txtHintColor);
+}
+
+.app-perm-tables-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.table-perm-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--surfaceAlt3Color);
+  background: var(--surfaceColor);
+  font-size: var(--xsFontSize);
+  cursor: pointer;
+  user-select: none;
+}
+
+.table-perm-pill.is-ref {
+  border-style: dashed;
+  color: var(--txtHintColor);
+}
+
+.table-perm-ref-tag {
+  font-size: 10px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--surfaceAlt2Color);
+  color: var(--txtHintColor);
 }
 
 .app-perm-name {
