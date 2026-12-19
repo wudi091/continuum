@@ -161,12 +161,27 @@ def _validate_mcp_tools(raw_tools: list[str] | None) -> list[str] | None:
     return [t for t in ALL_MCP_TOOL_NAMES if t in set(cleaned)]
 
 
+def _validate_writable_tables(raw: list[str] | None) -> list[str] | None:
+    if raw is None:
+        return None
+    cleaned: set[str] = set()
+    for item in raw:
+        parts = str(item).strip().split("/")
+        if len(parts) != 2:
+            raise HTTPException(status_code=422, detail=f"Invalid writable_tables entry '{item}': expected 'domain/kind'")
+        dom = _validate_identifier(parts[0], "domain")
+        kind = _validate_identifier(parts[1], "kind")
+        cleaned.add(f"{dom}/{kind}")
+    return sorted(cleaned)
+
+
 class CreateAppRequest(BaseModel):
     app_id: str
     name: str = Field(min_length=1, max_length=120)
     client_kind: Literal["app", "mcp"] = "app"
     allowed_domains: list[str] | None = None
     writable_domains: list[str] | None = None
+    writable_tables: list[str] | None = None
     allowed_mcp_tools: list[str] | None = None
     max_privacy_level: int = Field(default=1, ge=0, le=2)
     can_write: bool = True
@@ -181,6 +196,7 @@ class UpdateAppRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     allowed_domains: list[str] | None = None
     writable_domains: list[str] | None = None
+    writable_tables: list[str] | None = None
     allowed_mcp_tools: list[str] | None = None
     max_privacy_level: int | None = Field(default=None, ge=0, le=2)
     can_write: bool | None = None
@@ -1327,6 +1343,10 @@ def create_backend_app(
             cleaned_writable = sorted({_validate_identifier(d, "domain") for d in req.writable_domains})
             if cleaned_domains is not None and cleaned_writable:
                 cleaned_domains = sorted(set(cleaned_domains) | set(cleaned_writable))
+        cleaned_tables = _validate_writable_tables(req.writable_tables)
+        if cleaned_tables and cleaned_writable is not None:
+            w_set = set(cleaned_writable)
+            cleaned_tables = [t for t in cleaned_tables if t.split("/", 1)[0] in w_set]
         try:
             validated_uris = [validate_redirect_uri(u) for u in req.redirect_uris]
         except AuthError as exc:
@@ -1351,6 +1371,7 @@ def create_backend_app(
 
         if req.client_kind == "mcp" and req.max_privacy_level >= int(PrivacyLevel.L2_AGGREGATE):
             cleaned_writable = []
+            cleaned_tables = None
 
         try:
             record = state.index.register_app_client(
@@ -1360,6 +1381,7 @@ def create_backend_app(
                 client_kind=req.client_kind,
                 allowed_domains=cleaned_domains,
                 writable_domains=cleaned_writable,
+                writable_tables=cleaned_tables,
                 allowed_mcp_tools=cleaned_tools,
                 max_privacy_level=PrivacyLevel(req.max_privacy_level),
                 can_write=req.can_write,
@@ -1535,6 +1557,9 @@ def create_backend_app(
             if update_domains and cleaned_domains is not None and cleaned_writable:
                 cleaned_domains = sorted(set(cleaned_domains) | set(cleaned_writable))
 
+        update_tables = "writable_tables" in req.model_fields_set
+        cleaned_tables = _validate_writable_tables(req.writable_tables) if update_tables else None
+
         update_tools = "allowed_mcp_tools" in req.model_fields_set
         cleaned_tools = _validate_mcp_tools(req.allowed_mcp_tools) if update_tools else None
 
@@ -1549,6 +1574,14 @@ def create_backend_app(
         if existing_client.client_kind == "mcp" and eff_priv_val >= int(PrivacyLevel.L2_AGGREGATE):
             update_writable = True
             cleaned_writable = []
+            update_tables = True
+            cleaned_tables = None
+        elif update_writable and not update_tables and existing_client.writable_tables is not None:
+            eff_w = set(cleaned_writable or [])
+            pruned = [t for t in existing_client.writable_tables if t.split("/", 1)[0] in eff_w]
+            if pruned != existing_client.writable_tables:
+                update_tables = True
+                cleaned_tables = pruned if pruned else None
 
         updated = state.index.update_app_client(
             clean_id,
@@ -1557,6 +1590,8 @@ def create_backend_app(
             allowed_domains=cleaned_domains,
             update_writable_domains=update_writable,
             writable_domains=cleaned_writable,
+            update_writable_tables=update_tables,
+            writable_tables=cleaned_tables,
             update_allowed_mcp_tools=update_tools,
             allowed_mcp_tools=cleaned_tools,
             max_privacy_level=PrivacyLevel(req.max_privacy_level) if req.max_privacy_level is not None else None,
@@ -1582,6 +1617,7 @@ def create_backend_app(
                 "client_kind": updated.client_kind,
                 "allowed_domains": updated.allowed_domains,
                 "writable_domains": updated.writable_domains,
+                "writable_tables": updated.writable_tables,
                 "allowed_mcp_tools": updated.allowed_mcp_tools,
                 "max_privacy_level": int(updated.max_privacy_level),
                 "can_write": updated.can_write,

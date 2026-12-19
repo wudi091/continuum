@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Literal
@@ -82,6 +83,8 @@ class ContinuumMCPGateway:
         planner: StructuredPlanner | None = None,
         caller_policies: dict[str, PrivacyLevel] | None = None,
         structured_record_limit: int = 2048,
+        write_burst_limit: int | None = None,
+        write_burst_window_seconds: int | None = None,
     ) -> None:
         self.vault = vault
         self.index = index
@@ -94,6 +97,60 @@ class ContinuumMCPGateway:
         self.caller_policies = dict(DEFAULT_CALLER_POLICIES)
         if caller_policies:
             self.caller_policies.update(caller_policies)
+        self.write_burst_limit = (
+            max(0, int(write_burst_limit))
+            if write_burst_limit is not None
+            else max(0, int(os.environ.get("CONTINUUM_MCP_WRITE_BURST_LIMIT", "30")))
+        )
+        self.write_burst_window_seconds = (
+            max(1, int(write_burst_window_seconds))
+            if write_burst_window_seconds is not None
+            else max(1, int(os.environ.get("CONTINUUM_MCP_WRITE_BURST_WINDOW", "300")))
+        )
+
+    def _check_write_burst(self, caller: str, tool_name: str, priv_floor: PrivacyLevel) -> None:
+        if self.write_burst_limit <= 0:
+            return
+        recent = self.index.count_recent_mcp_writes(caller, self.write_burst_window_seconds)
+        if recent >= self.write_burst_limit:
+            self.index.record_audit(
+                caller=caller,
+                tool_name=f"{tool_name}:rate_limited",
+                archive_version=self.index.get_active_version(),
+                max_privacy_level=priv_floor,
+                returned_ids=[],
+                redacted_count=0,
+            )
+            raise PermissionError(
+                f"MCP write burst limit exceeded for '{caller}' "
+                f"(max {self.write_burst_limit} mutations per {self.write_burst_window_seconds}s). "
+                "Please pause before writing more records."
+            )
+
+    def _table_write_denial_reason(
+        self,
+        domain: str,
+        kind: str,
+        *,
+        caller: str,
+        writable_domains: list[str] | None,
+        writable_tables: list[str] | None,
+        is_reference_only: bool | None = None,
+    ) -> str | None:
+        if writable_domains is not None and domain not in set(writable_domains):
+            return f"domain '{domain}' is read-only for caller '{caller}'"
+        table_id = f"{domain}/{kind}"
+        own_space = _caller_space(caller)
+        if writable_tables is not None and domain != own_space:
+            if table_id not in set(writable_tables):
+                return f"table '{table_id}' is not in writable_tables allowlist for '{caller}'"
+            return None
+        if is_reference_only is None:
+            schemas = self.index.list_table_schemas([domain], kind=kind)
+            is_reference_only = bool(schemas and schemas[0].definition.reference_only)
+        if is_reference_only and (writable_tables is None or table_id not in set(writable_tables)):
+            return f"table '{table_id}' is marked reference_only and write-protected for MCP by default"
+        return None
 
     def resolve_privacy_floor(
         self, caller: str, override: PrivacyLevel | None = None
@@ -399,18 +456,28 @@ class ContinuumMCPGateway:
         privacy_floor: PrivacyLevel | None = None,
         allowed_domains: list[str] | None = None,
         writable_domains: list[str] | None = None,
+        writable_tables: list[str] | None = None,
     ) -> dict[str, Any]:
         priv_floor = self.resolve_privacy_floor(caller, privacy_floor)
         eff_domains = self._resolve_domains(domains, allowed_domains, caller=caller)
         writable_set = set(writable_domains or [])
         tables = self.index.list_table_schemas(eff_domains)
         ver = self.index.get_active_version()
-        out_tables = [
-            {
+        out_tables = []
+        for t in tables:
+            denial = self._table_write_denial_reason(
+                t.domain,
+                t.kind,
+                caller=caller,
+                writable_domains=list(writable_set),
+                writable_tables=writable_tables,
+                is_reference_only=bool(t.definition.reference_only),
+            )
+            entry = {
                 "domain": t.domain,
                 "kind": t.kind,
                 "schema_version": t.schema_version,
-                "writable": t.domain in writable_set,
+                "writable": denial is None,
                 "description": t.definition.description,
                 "reference_only": bool(t.definition.reference_only),
                 "search_aliases": list(t.definition.search_aliases),
@@ -419,8 +486,9 @@ class ContinuumMCPGateway:
                 "search_fields": {k: v.model_dump(mode="json") for k, v in t.definition.search_fields.items()},
                 "search_templates": {k: v.model_dump(mode="json") for k, v in t.definition.search_templates.items()},
             }
-            for t in tables
-        ]
+            if denial is not None:
+                entry["write_protected_reason"] = denial
+            out_tables.append(entry)
         self.index.record_audit(
             caller=caller,
             tool_name="list_schemas",
@@ -432,6 +500,7 @@ class ContinuumMCPGateway:
         return {
             "archive_version": ver,
             "writable_domains": sorted(writable_set),
+            "writable_tables": list(writable_tables) if writable_tables is not None else None,
             "count": len(out_tables),
             "tables": out_tables,
         }
@@ -454,6 +523,7 @@ class ContinuumMCPGateway:
         privacy_level: PrivacyLevel | None = None,
         privacy_floor: PrivacyLevel | None = None,
         allowed_domains: list[str] | None = None,
+        writable_tables: list[str] | None = None,
         can_write: bool | None = None,
     ) -> dict[str, Any]:
         priv_floor = self.resolve_privacy_floor(caller, privacy_floor)
@@ -461,8 +531,16 @@ class ContinuumMCPGateway:
             raise PermissionError(f"Caller '{caller}' has read-only access")
 
         eff_domain = (domain or "").strip() or _caller_space(caller)
-        if allowed_domains is not None and eff_domain not in allowed_domains:
-            raise PermissionError(f"Caller '{caller}' is not permitted to write domain '{eff_domain}'")
+        eff_kind = (kind or "memory").strip() or "memory"
+        denial = self._table_write_denial_reason(
+            eff_domain,
+            eff_kind,
+            caller=caller,
+            writable_domains=allowed_domains,
+            writable_tables=writable_tables,
+        )
+        if denial is not None:
+            raise PermissionError(f"Write refused: {denial}")
 
         eff_priv = (
             PrivacyLevel(privacy_level)
@@ -478,7 +556,6 @@ class ContinuumMCPGateway:
         eff_content = content.strip()
         if not eff_content:
             raise ValueError("content is required")
-        eff_kind = (kind or "memory").strip() or "memory"
         try:
             eff_role = RecordRole((role or "fact").strip().lower())
         except ValueError as exc:
@@ -505,6 +582,7 @@ class ContinuumMCPGateway:
                     if old is not None and old.source_id in (source_id, f"mcp:{caller}"):
                         existing = legacy
             if existing is None:
+                self._check_write_burst(caller, "add", priv_floor)
                 dt = _parse_dt(event_time, end_of_day=False) if event_time else datetime.now(timezone.utc)
                 eid = f"ev_agent_{uuid.uuid4().hex[:12]}"
                 stable_entity_id = clean_eid or eid
@@ -543,7 +621,7 @@ class ContinuumMCPGateway:
             )
             self.index.record_audit(
                 caller=caller,
-                tool_name="add",
+                tool_name="add" if result_status == "committed" else "add:duplicate",
                 archive_version=ver,
                 max_privacy_level=priv_floor,
                 returned_ids=[eid],
@@ -576,6 +654,7 @@ class ContinuumMCPGateway:
         expected_revision: int | None = None,
         privacy_floor: PrivacyLevel | None = None,
         allowed_domains: list[str] | None = None,
+        writable_tables: list[str] | None = None,
         can_write: bool | None = None,
     ) -> dict[str, Any]:
         priv_floor = self.resolve_privacy_floor(caller, privacy_floor)
@@ -594,10 +673,16 @@ class ContinuumMCPGateway:
             existing = self.index.get_record_by_entity(clean_eid, max_privacy_level=priv_floor)
             if existing is None:
                 raise ValueError(f"Active record not found: {clean_eid}")
-            if allowed_domains is not None and existing.domain not in allowed_domains:
-                raise PermissionError(
-                    f"Caller '{caller}' is not permitted to update records in domain '{existing.domain}'"
-                )
+            denial = self._table_write_denial_reason(
+                existing.domain,
+                existing.event_type,
+                caller=caller,
+                writable_domains=allowed_domains,
+                writable_tables=writable_tables,
+            )
+            if denial is not None:
+                raise PermissionError(f"Update refused: {denial}")
+            self._check_write_burst(caller, "update", priv_floor)
             if expected_revision is not None and existing.revision != expected_revision:
                 raise RecordConflict(
                     f"Revision conflict: expected {expected_revision}, current is {existing.revision}"
@@ -678,6 +763,7 @@ class ContinuumMCPGateway:
         expected_revision: int | None = None,
         privacy_floor: PrivacyLevel | None = None,
         allowed_domains: list[str] | None = None,
+        writable_tables: list[str] | None = None,
         can_write: bool | None = None,
     ) -> dict[str, Any]:
         priv_floor = self.resolve_privacy_floor(caller, privacy_floor)
@@ -692,10 +778,16 @@ class ContinuumMCPGateway:
             existing = self.index.get_record_by_entity(clean_eid, max_privacy_level=priv_floor)
             if existing is None:
                 raise ValueError(f"Active record not found: {clean_eid}")
-            if allowed_domains is not None and existing.domain not in allowed_domains:
-                raise PermissionError(
-                    f"Caller '{caller}' is not permitted to delete records in domain '{existing.domain}'"
-                )
+            denial = self._table_write_denial_reason(
+                existing.domain,
+                existing.event_type,
+                caller=caller,
+                writable_domains=allowed_domains,
+                writable_tables=writable_tables,
+            )
+            if denial is not None:
+                raise PermissionError(f"Delete refused: {denial}")
+            self._check_write_burst(caller, "delete", priv_floor)
             if expected_revision is not None and existing.revision != expected_revision:
                 raise RecordConflict(
                     f"Revision conflict: expected {expected_revision}, current is {existing.revision}"
@@ -939,6 +1031,7 @@ class ContinuumMCPGateway:
                 privacy_floor=app.max_privacy_level,
                 allowed_domains=read_allowed,
                 writable_domains=write_allowed,
+                writable_tables=app.writable_tables,
             )
 
         if tool_name == "add":
@@ -969,6 +1062,7 @@ class ContinuumMCPGateway:
                 caller=caller,
                 privacy_floor=app.max_privacy_level,
                 allowed_domains=write_allowed,
+                writable_tables=app.writable_tables,
             )
 
         if tool_name == "update":
@@ -993,6 +1087,7 @@ class ContinuumMCPGateway:
                 caller=caller,
                 privacy_floor=app.max_privacy_level,
                 allowed_domains=write_allowed,
+                writable_tables=app.writable_tables,
             )
 
         if tool_name == "delete":
@@ -1007,6 +1102,7 @@ class ContinuumMCPGateway:
                 caller=caller,
                 privacy_floor=app.max_privacy_level,
                 allowed_domains=write_allowed,
+                writable_tables=app.writable_tables,
             )
 
         raise KeyError(f"Unknown MCP tool: {tool_name}")

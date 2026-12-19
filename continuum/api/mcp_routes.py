@@ -140,12 +140,17 @@ def register_mcp_routes(
             )
             write_domains = ContinuumMCPGateway.writable_domains_for_app(client)
             write_desc = ", ".join(write_domains) if write_domains else "(read-only)"
+            tables_desc = (
+                f", writable tables: {', '.join(client.writable_tables)}"
+                if client.writable_tables is not None
+                else " (reference_only tables are write-protected by default)"
+            )
             mode_desc = "read/write" if client.can_write else "read-only"
             exposed_names = [t["name"] for t in _exposed_tools(client, oauth_scopes)]
             tools_desc = ", ".join(exposed_names) if exposed_names else "(none)"
             instructions = (
                 f"Connected to Continuum Unified Personal Backend as MCP client '{client.app_id}' "
-                f"({mode_desc}, readable domains: {dom_desc}, writable domains: {write_desc}, "
+                f"({mode_desc}, readable domains: {dom_desc}, writable domains: {write_desc}{tables_desc}, "
                 f"privacy floor: L{int(client.max_privacy_level)}, exposed tools: {tools_desc})."
             )
             state.auth.store.record_auth_event(
