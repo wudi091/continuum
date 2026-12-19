@@ -1,0 +1,229 @@
+{
+  "name": "Continuum RSS",
+  "domain": "reading",
+  "max_privacy_level": 1,
+  "can_write": true,
+  "redirect_uris": [
+    "http://127.0.0.1:8788/",
+    "http://localhost:8788/",
+    "https://rss.211091.xyz/"
+  ],
+  "require_dpop": true,
+  "issue_service_token": false,
+  "tables": {
+    "category": {
+      "description": "RSS 订阅分类目录",
+      "search_role": "catalog",
+      "search_aliases": [
+        "订阅分类",
+        "RSS分类"
+      ],
+      "data_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "position"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "position": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "feed": {
+      "description": "RSS/Atom/JSON Feed 订阅源清单",
+      "search_role": "catalog",
+      "search_aliases": [
+        "订阅源",
+        "RSS源",
+        "信息源"
+      ],
+      "references": {
+        "category_ref": "category"
+      },
+      "data_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "feed_url",
+          "site_url",
+          "category_ref",
+          "active",
+          "use_proxy"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "feed_url": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          },
+          "site_url": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "category_ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "use_proxy": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "bookmark": {
+      "description": "个人收藏与归档的 RSS 文章记录",
+      "search_role": "fact",
+      "search_aliases": [
+        "收藏",
+        "文章",
+        "阅读",
+        "RSS",
+        "论文",
+        "书签"
+      ],
+      "search_summary_aspects": [
+        "内容",
+        "摘要",
+        "主题"
+      ],
+      "references": {
+        "feed_ref": "feed"
+      },
+      "search_fields": {
+        "category": {
+          "description": "文章所属订阅分类名"
+        },
+        "feed_name": {
+          "description": "来源订阅名称"
+        },
+        "author": {
+          "description": "文章作者"
+        },
+        "status": {
+          "description": "收藏状态（saved 或 archived）"
+        },
+        "word_count": {
+          "description": "正文字数估算",
+          "sum_unit": "字"
+        }
+      },
+      "search_evidence": {
+        "completed": {
+          "status": "saved"
+        },
+        "cancelled": {
+          "status": "archived"
+        }
+      },
+      "search_templates": {
+        "latest_bookmarks": {
+          "title": "最近收藏的文章",
+          "triggers": [
+            "最近收藏的文章",
+            "最近收藏",
+            "最新书签",
+            "最近读了什么"
+          ],
+          "mode": "list",
+          "order": "latest",
+          "take": 10,
+          "evidence": "completed"
+        },
+        "count_bookmarks": {
+          "title": "收藏文章数统计",
+          "triggers": [
+            "收藏了几篇",
+            "收藏了多少篇文章",
+            "阅读收藏数量"
+          ],
+          "mode": "count",
+          "evidence": "completed"
+        }
+      },
+      "data_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "title",
+          "url",
+          "author",
+          "feed_ref",
+          "feed_name",
+          "category",
+          "published_at",
+          "excerpt",
+          "word_count",
+          "status"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "url": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "author": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "feed_ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "feed_name": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "category": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "published_at": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "excerpt": {
+            "type": "string",
+            "maxLength": 1200
+          },
+          "word_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "saved",
+              "archived"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

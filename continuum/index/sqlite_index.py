@@ -1417,6 +1417,14 @@ class SQLiteReadIndex(ReadIndex):
             row["domain"], row["kind"], row["schema_version"], row["definition_json"]
         ).model_copy(deep=True) for row in rows]
 
+    def list_reference_tables(self, domains: list[str] | None = None) -> list[tuple[str, str]]:
+        """Return (domain, kind) pairs for tables marked reference_only."""
+        return [
+            (table.domain, table.kind)
+            for table in self.list_table_schemas(domains)
+            if table.definition.reference_only
+        ]
+
     def table_catalog_stats(
         self,
         *,
@@ -1977,6 +1985,8 @@ class SQLiteReadIndex(ReadIndex):
         domains: list[str] | None = None,
         roles: list[RecordRole] | None = None,
         event_type: str | None = None,
+        event_types: list[str] | None = None,
+        exclude_tables: list[tuple[str, str]] | None = None,
         source_id: str | None = None,
         where: dict[str, Any] | None = None,
         tags: list[str] | None = None,
@@ -2034,6 +2044,15 @@ class SQLiteReadIndex(ReadIndex):
             if event_type:
                 clauses.append("event_type = ?")
                 params.append(event_type)
+            if event_types is not None:
+                if not event_types:
+                    return [], 0, []
+                clauses.append("event_type IN (" + ",".join("?" for _ in event_types) + ")")
+                params.extend(event_types)
+            if exclude_tables:
+                for ex_dom, ex_kind in exclude_tables:
+                    clauses.append("NOT (domain = ? AND event_type = ?)")
+                    params.extend((ex_dom, ex_kind))
             if summary_contains:
                 # Match only the excerpt visible to the caller, before ordering and pagination.
                 if max_privacy_level >= PrivacyLevel.L2_AGGREGATE:
@@ -2086,7 +2105,7 @@ class SQLiteReadIndex(ReadIndex):
                 direction = "DESC" if desc else "ASC"
                 # Top-k on a common term can stop as soon as the ordered scan fills a page.
                 recent = (terms and candidates is None and not count_total and order_column == "event_time_start"
-                          and domains is None and not event_type and limit > 0)
+                          and domains is None and not event_type and not event_types and not exclude_tables and limit > 0)
                 index_hint = "INDEXED BY idx_events_recent" if recent else ""
                 rows = self._conn.execute(
                     f"SELECT * FROM events_idx {index_hint} WHERE {where_sql} "

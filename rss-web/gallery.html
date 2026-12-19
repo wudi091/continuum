@@ -1,0 +1,1310 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Continuum RSS — 5 套 UI 风格方案对比</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background: var(--background, #f3f4f6);
+      color: var(--foreground, #111827);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .shell {
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+    }
+
+    /* Picker Top Bar */
+    .picker-bar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: var(--card, #ffffff);
+      border-bottom: 1px solid var(--border, rgba(0,0,0,0.08));
+      padding: 12px 18px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .picker-title {
+      font-size: 14px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .picker-sub {
+      font-size: 12px;
+      color: var(--muted-foreground, #6b7280);
+      font-weight: 400;
+    }
+    .tabs {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      padding-bottom: 2px;
+    }
+    .tab-btn {
+      border: 1px solid var(--border, rgba(0,0,0,0.1));
+      background: transparent;
+      color: var(--muted-foreground, #4b5563);
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.15s ease;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .tab-btn:hover {
+      background: var(--secondary, rgba(0,0,0,0.04));
+      color: var(--foreground, #111);
+    }
+    .tab-btn.active {
+      background: var(--primary, #111827);
+      color: var(--primary-foreground, #ffffff);
+      border-color: transparent;
+    }
+    .swatch {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      display: inline-block;
+      border: 1px solid rgba(0,0,0,0.15);
+    }
+
+    /* Meta Description Strip */
+    .desc-strip {
+      padding: 10px 18px;
+      background: var(--content, #fafafa);
+      border-bottom: 1px solid var(--border, rgba(0,0,0,0.07));
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12.5px;
+    }
+    .desc-tags {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .desc-tag {
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: var(--card, #fff);
+      border: 1px solid var(--border, rgba(0,0,0,0.1));
+      font-size: 11.5px;
+      color: var(--muted-foreground, #555);
+    }
+
+    /* Stage */
+    .stage-wrap {
+      flex: 1;
+      padding: 16px;
+      display: flex;
+      justify-content: center;
+    }
+    .stage-frame {
+      width: 100%;
+      max-width: 1320px;
+      height: 760px;
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.14), 0 0 0 1px rgba(0, 0, 0, 0.08);
+      position: relative;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Shared crisp SVG icon styling */
+    svg.ic {
+      width: 16px;
+      height: 16px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex-shrink: 0;
+    }
+    svg.ic-sm { width: 14px; height: 14px; }
+    svg.ic-fill { fill: currentColor; }
+
+    /* ============================================================
+     * STYLE 1: FOLO / FOLLOW — Crisp Modern 3-Pane + Warm Orange
+     * ============================================================ */
+    .s1 {
+      display: grid;
+      grid-template-columns: 232px 348px 1fr;
+      height: 100%;
+      background: #ffffff;
+      color: #18181b;
+    }
+    .s1-side {
+      background: #f7f7f8;
+      border-right: 1px solid #ececef;
+      display: flex;
+      flex-direction: column;
+      padding: 14px 10px;
+      gap: 12px;
+      overflow-y: auto;
+    }
+    .s1-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 6px;
+    }
+    .s1-brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 700;
+      font-size: 14.5px;
+      letter-spacing: -0.02em;
+    }
+    .s1-logo {
+      width: 24px;
+      height: 24px;
+      border-radius: 8px;
+      background: #ff5c00;
+      color: #fff;
+      display: grid;
+      place-items: center;
+    }
+    .s1-sync {
+      font-size: 11px;
+      font-weight: 600;
+      color: #15803d;
+      background: #dcfce7;
+      padding: 2px 8px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .s1-sync::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #16a34a;
+    }
+    .s1-view-tabs {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 4px;
+      background: #ededf0;
+      padding: 3px;
+      border-radius: 10px;
+    }
+    .s1-vtab {
+      border: none;
+      background: transparent;
+      padding: 6px 0;
+      border-radius: 7px;
+      color: #71717a;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+    }
+    .s1-vtab.active {
+      background: #ffffff;
+      color: #ff5c00;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+    }
+    .s1-sec-lbl {
+      font-size: 11px;
+      font-weight: 600;
+      color: #9ca3af;
+      padding: 6px 8px 4px;
+      letter-spacing: 0.03em;
+    }
+    .s1-nav {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 7px 9px;
+      border-radius: 9px;
+      font-size: 13px;
+      color: #3f3f46;
+      cursor: pointer;
+    }
+    .s1-nav:hover { background: rgba(0,0,0,0.04); }
+    .s1-nav.active {
+      background: #fff1e8;
+      color: #ea580c;
+      font-weight: 600;
+    }
+    .s1-fav {
+      width: 18px;
+      height: 18px;
+      border-radius: 5px;
+      display: grid;
+      place-items: center;
+      font-size: 10px;
+      font-weight: 700;
+      color: #fff;
+      flex-shrink: 0;
+    }
+    .s1-cnt {
+      margin-left: auto;
+      font-size: 11.5px;
+      color: #a1a1aa;
+      font-weight: 600;
+    }
+    .s1-nav.active .s1-cnt { color: #ea580c; }
+
+    .s1-list {
+      border-right: 1px solid #ececef;
+      background: #ffffff;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .s1-list-head {
+      padding: 14px 16px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid #f4f4f5;
+    }
+    .s1-list-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px;
+    }
+    .s1-card {
+      display: flex;
+      gap: 11px;
+      padding: 11px 12px;
+      border-radius: 12px;
+      cursor: pointer;
+      transition: background 0.12s;
+      margin-bottom: 2px;
+    }
+    .s1-card:hover { background: #f8f8fa; }
+    .s1-card.selected { background: #fff5ee; }
+    .s1-thumb {
+      width: 66px;
+      height: 66px;
+      border-radius: 10px;
+      flex-shrink: 0;
+      display: grid;
+      place-items: center;
+      color: rgba(255,255,255,0.92);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+    }
+    .s1-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #ff5c00;
+      display: inline-block;
+      margin-right: 5px;
+      vertical-align: middle;
+    }
+    .s1-reader {
+      background: #ffffff;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .s1-rbar {
+      padding: 10px 20px;
+      border-bottom: 1px solid #f4f4f5;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .s1-ibtn {
+      width: 32px;
+      height: 32px;
+      border-radius: 9px;
+      border: none;
+      background: transparent;
+      color: #52525b;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+    }
+    .s1-ibtn:hover { background: #f4f4f5; color: #18181b; }
+    .s1-ibtn.starred { background: #fff1e8; color: #ff5c00; }
+    .s1-rbody {
+      flex: 1;
+      overflow-y: auto;
+      padding: 28px 40px 60px;
+    }
+    .s1-art { max-width: 640px; margin: 0 auto; }
+
+    /* ============================================================
+     * STYLE 2: REEDER / PAPER — Warm Editorial Magazine Serif
+     * ============================================================ */
+    .s2 {
+      display: grid;
+      grid-template-columns: 224px 330px 1fr;
+      height: 100%;
+      background: #f9f6ef;
+      color: #26221e;
+    }
+    .s2-side {
+      background: #f1ece2;
+      border-right: 1px solid #e3dccf;
+      padding: 18px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .s2-brand {
+      font-family: Georgia, "Songti SC", "Noto Serif SC", serif;
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: #1f1b18;
+      padding: 0 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .s2-nav {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 7px 10px;
+      border-radius: 7px;
+      font-size: 13px;
+      color: #575047;
+      cursor: pointer;
+    }
+    .s2-nav:hover { background: rgba(38,34,30,0.05); }
+    .s2-nav.active {
+      background: #e7dfd1;
+      color: #1f1b18;
+      font-weight: 600;
+    }
+    .s2-list {
+      background: #f6f2e9;
+      border-right: 1px solid #e3dccf;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .s2-item {
+      padding: 15px 18px;
+      border-bottom: 1px solid #e8e1d5;
+      cursor: pointer;
+      transition: background 0.12s;
+    }
+    .s2-item:hover { background: rgba(38,34,30,0.03); }
+    .s2-item.selected {
+      background: #fbf9f4;
+      box-shadow: inset 3px 0 0 #b84a27;
+    }
+    .s2-title {
+      font-family: Georgia, "Songti SC", "Noto Serif SC", serif;
+      font-size: 15px;
+      font-weight: 700;
+      line-height: 1.4;
+      color: #1f1b18;
+      margin: 4px 0 5px;
+    }
+    .s2-reader {
+      background: #fbf9f4;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .s2-art-title {
+      font-family: Georgia, "Songti SC", "Noto Serif SC", serif;
+      font-size: 27px;
+      line-height: 1.32;
+      font-weight: 700;
+      color: #1a1714;
+      margin: 10px 0 18px;
+    }
+    .s2-prose {
+      font-family: Georgia, "Songti SC", "Noto Serif SC", serif;
+      font-size: 16.5px;
+      line-height: 1.9;
+      color: #2e2924;
+    }
+    .s2-note {
+      border-left: 2.5px solid #b84a27;
+      background: #f4efe4;
+      padding: 12px 16px;
+      border-radius: 0 8px 8px 0;
+      margin: 18px 0 24px;
+      font-size: 13.5px;
+      color: #4a4138;
+    }
+
+    /* ============================================================
+     * STYLE 3: LINEAR / RAYCAST — Precision Monochrome Dark
+     * ============================================================ */
+    .s3 {
+      display: grid;
+      grid-template-columns: 220px 360px 1fr;
+      height: 100%;
+      background: #0a0b0d;
+      color: #e4e6eb;
+    }
+    .s3-side {
+      background: #0e1013;
+      border-right: 1px solid rgba(255,255,255,0.07);
+      padding: 12px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .s3-cmd {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 10px;
+      border-radius: 8px;
+      background: rgba(255,255,255,0.04);
+      border: 1px solid rgba(255,255,255,0.08);
+      color: #7c8496;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .s3-kbd {
+      font-family: ui-monospace, monospace;
+      font-size: 10.5px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: rgba(255,255,255,0.07);
+      color: #a6aec0;
+    }
+    .s3-nav {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 9px;
+      border-radius: 7px;
+      font-size: 12.5px;
+      color: #9ca3af;
+      cursor: pointer;
+    }
+    .s3-nav:hover { background: rgba(255,255,255,0.04); color: #f3f4f6; }
+    .s3-nav.active {
+      background: rgba(255,255,255,0.08);
+      color: #ffffff;
+      font-weight: 500;
+    }
+    .s3-list {
+      background: #0c0d10;
+      border-right: 1px solid rgba(255,255,255,0.07);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .s3-row {
+      padding: 10px 14px;
+      border-bottom: 1px solid rgba(255,255,255,0.045);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .s3-row:hover { background: rgba(255,255,255,0.03); }
+    .s3-row.selected {
+      background: rgba(129, 140, 248, 0.11);
+      box-shadow: inset 2px 0 0 #818cf8;
+    }
+    .s3-reader {
+      background: #0a0b0d;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .s3-pill {
+      font-size: 11px;
+      font-family: ui-monospace, monospace;
+      padding: 2px 7px;
+      border-radius: 5px;
+      background: rgba(255,255,255,0.06);
+      border: 1px solid rgba(255,255,255,0.08);
+      color: #a5b4fc;
+    }
+
+    /* ============================================================
+     * STYLE 4: MAGAZINE CARDS + SLIDE-OVER DRAWER (No cramped 3-pane!)
+     * ============================================================ */
+    .s4 {
+      display: grid;
+      grid-template-columns: 224px 1fr;
+      height: 100%;
+      background: #f5f6f8;
+      color: #111827;
+      position: relative;
+      overflow: hidden;
+    }
+    .s4-side {
+      background: #ffffff;
+      border-right: 1px solid #e5e7eb;
+      padding: 16px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .s4-main {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      overflow: hidden;
+    }
+    .s4-grid {
+      flex: 1;
+      overflow-y: auto;
+      padding: 20px 24px 40px;
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      gap: 16px;
+      align-content: start;
+    }
+    .s4-card {
+      background: #ffffff;
+      border: 1px solid #e5e7eb;
+      border-radius: 14px;
+      overflow: hidden;
+      cursor: pointer;
+      transition: transform 0.16s ease, box-shadow 0.16s ease;
+      display: flex;
+      flex-direction: column;
+    }
+    .s4-card:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 12px 28px rgba(15, 23, 42, 0.08);
+    }
+    .s4-cover {
+      height: 126px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      color: #fff;
+    }
+    .s4-drawer-bg {
+      position: absolute;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.32);
+      backdrop-filter: blur(2px);
+      display: none;
+      justify-content: flex-end;
+      z-index: 20;
+    }
+    .s4-drawer-bg.open { display: flex; }
+    .s4-drawer {
+      width: min(680px, 92%);
+      height: 100%;
+      background: #ffffff;
+      box-shadow: -12px 0 40px rgba(0, 0, 0, 0.15);
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* ============================================================
+     * STYLE 5: ZEN / MINIFLUX — Ultra-Minimal Single Stream
+     * ============================================================ */
+    .s5 {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      background: #ffffff;
+      color: #111111;
+    }
+    .s5-bar {
+      height: 54px;
+      border-bottom: 1px solid #efefef;
+      padding: 0 28px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-shrink: 0;
+    }
+    .s5-links {
+      display: flex;
+      gap: 20px;
+      font-size: 13.5px;
+      color: #737373;
+    }
+    .s5-links span { cursor: pointer; padding: 4px 0; }
+    .s5-links span.active {
+      color: #111;
+      font-weight: 600;
+      border-bottom: 2px solid #111;
+    }
+    .s5-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 24px 24px 60px;
+    }
+    .s5-stream {
+      max-width: 720px;
+      margin: 0 auto;
+    }
+    .s5-row {
+      padding: 18px 0;
+      border-bottom: 1px solid #f0f0f0;
+      cursor: pointer;
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 18px;
+    }
+    .s5-row:hover .s5-row-title { color: #000; text-decoration: underline; text-underline-offset: 4px; }
+    .s5-row-title {
+      font-size: 17px;
+      font-weight: 600;
+      color: #171717;
+      letter-spacing: -0.015em;
+    }
+    .s5-back {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 13px;
+      color: #737373;
+      cursor: pointer;
+      margin-bottom: 22px;
+      border: none;
+      background: none;
+      padding: 0;
+    }
+    .s5-back:hover { color: #111; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <!-- Top Style Switcher -->
+    <header class="picker-bar">
+      <div class="picker-title">
+        <span>Continuum RSS · 选一套你喜欢的 UI</span>
+        <span class="picker-sub">所有预览都可点击文章、收藏、切抽屉实测手感</span>
+      </div>
+      <div class="tabs" id="styleTabs"></div>
+    </header>
+
+    <!-- Active Style Metadata Strip -->
+    <div class="desc-strip" id="descStrip"></div>
+
+    <!-- Live Interactive Prototype Frame -->
+    <main class="stage-wrap">
+      <div class="stage-frame" id="stageFrame"></div>
+    </main>
+  </div>
+
+  <script>
+    const ICONS = {
+      inbox: `<svg class="ic" viewBox="0 0 24 24"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>`,
+      sun: `<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`,
+      star: `<svg class="ic" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>`,
+      starFill: `<svg class="ic ic-fill" viewBox="0 0 24 24"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>`,
+      rss: `<svg class="ic" viewBox="0 0 24 24"><path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/></svg>`,
+      check: `<svg class="ic" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>`,
+      refresh: `<svg class="ic" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>`,
+      external: `<svg class="ic" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>`,
+      search: `<svg class="ic ic-sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`,
+      spark: `<svg class="ic ic-sm" viewBox="0 0 24 24"><path d="M12 3l1.9 5.8L20 10.7l-5 3.6 1.9 5.9L12 16.6l-4.9 3.6 1.9-5.9-5-3.6 6.1-1.9z"/></svg>`,
+      x: `<svg class="ic" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`,
+      back: `<svg class="ic ic-sm" viewBox="0 0 24 24"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>`,
+    };
+
+    const ARTICLES = [
+      {
+        id: "a1",
+        feed: "科学空间",
+        badge: "科",
+        badgeColor: "#2563eb",
+        cat: "计算机科学",
+        time: "18 分钟前",
+        date: "2026-12-16 10:42",
+        title: "Muon 优化器的几何直觉与低精度通信分析",
+        excerpt: "从谱范数约束的角度重新审视矩阵正交化更新，对比 AdamW 在大模型训练中通信带宽与收敛步数的权衡。",
+        cover: "linear-gradient(135deg, #1d4ed8, #3b82f6 55%, #06b6d4)",
+        coverLabel: "SCIENTIFIC SPACES",
+        starred: true,
+        unread: false,
+        note: "关键结论：正交化更新让每步奇异值更均衡，适合结合梯度压缩一起做。",
+        body: [
+          "在过去一年的大语言模型训练实践中，基于矩阵结构先验的二阶近似优化器逐渐从理论走向大规模落地。本文尝试抛开繁琐的推导，直接从几何直觉解释为什么将更新矩阵投影到正交空间能够显著加速收敛。",
+          "核心观察在于：标准 AdamW 是逐元素自适应的，它把二维权重矩阵强行展平为一维向量处理；而神经网络线性层的本质是线性变换，决定其有效步长的不是单个元素的幅值，而是整个矩阵的谱范数（最大奇异值）。",
+          "当通过 Newton-Schulz 迭代在几步内近似出矩阵极分解的酉因子后，所有非零奇异值被拉平到同一尺度，既避免了梯度爆炸方向的过度更新，又放大了原本被压制的小奇异值特征方向。"
+        ]
+      },
+      {
+        id: "a2",
+        feed: "ArXiv Daily",
+        badge: "Ax",
+        badgeColor: "#7c3aed",
+        cat: "计算机科学",
+        time: "1 小时前",
+        date: "2026-12-16 09:30",
+        title: "Adaptive Entanglement Routing under Finite Quantum Memory Lifetimes",
+        excerpt: "Proposes a decentralized fidelity-aware routing protocol for multi-hop quantum networks with heterogeneous decoherence rates.",
+        cover: "linear-gradient(135deg, #5b21b6, #7c3aed 50%, #ec4899)",
+        coverLabel: "ARXIV · QUANT-PH",
+        starred: false,
+        unread: true,
+        note: "",
+        body: [
+          "Quantum networks rely on distributing high-fidelity Bell pairs across remote nodes via entanglement swapping. However, realistic quantum memories suffer from exponential fidelity decay during classical heralding delays.",
+          "In this paper, we formulate fidelity-aware entanglement routing as a stochastic shortest-path problem with age-dependent link costs, demonstrating a 2.4x throughput improvement on grid and scale-free topologies.",
+          "Our lightweight local scheduling rule requires no global state synchronization and degrades gracefully under bursty concurrent end-to-end requests."
+        ]
+      },
+      {
+        id: "a3",
+        feed: "潮流周刊",
+        badge: "潮",
+        badgeColor: "#ea580c",
+        cat: "资讯",
+        time: "昨天",
+        date: "2026-12-15 08:00",
+        title: "第 294 期 - 轻量工具与本地优先架构的回归",
+        excerpt: "记录每周看到的接地气技术与独立产品：为什么越来越多个人工具选择单文件 HTML + 本地数据库，而不是臃肿的云端全家桶。",
+        cover: "linear-gradient(135deg, #c2410c, #f97316 55%, #facc15)",
+        coverLabel: "TW93 WEEKLY #294",
+        starred: false,
+        unread: true,
+        note: "",
+        body: [
+          "最近一个很明显的趋势是，个人开发者越来越厌倦动辄起五个 Docker 容器、吃掉 2GB 内存才能跑起来的“个人小工具”。",
+          "当浏览器本身已经具备 IndexedDB、WebCrypto、PWA 和原生 ES Modules 后，前端负责流畅交互，统一的个人数据层负责长期沉淀与 AI 检索，反而成了最轻盈、最抗腐化的架构。",
+          "本期整理了 6 个极简主义开源项目与 3 篇关于 Local-First Software 的深度长文。"
+        ]
+      },
+      {
+        id: "a4",
+        feed: "少数派",
+        badge: "少",
+        badgeColor: "#dc2626",
+        cat: "资讯",
+        time: "2 天前",
+        date: "2026-12-14 14:20",
+        title: "把碎片信息变成长期记忆：个人知识库的信噪比治理",
+        excerpt: "每天刷 100 条资讯并不等于输入。用“漏斗分层”把临时信息流和永久笔记拆开，才能让 AI 检索真正帮得上忙。",
+        cover: "linear-gradient(135deg, #991b1b, #e11d48 55%, #fb7185)",
+        coverLabel: "SSPAI EDITORIAL",
+        starred: true,
+        unread: false,
+        note: "和 Continuum 冷热分离的设计不谋而合：热流进缓存，只有精选和批注进 Vault。",
+        body: [
+          "很多人搭建完 RSS 后都会陷入同一个怪圈：订阅源越加越多，未读红点涨到 999+，最后干脆不再打开，或者一口气全部点已读寻求心理安慰。",
+          "解决信息焦虑的关键不是“全量归档”，而是明确区分「阅读漏斗」和「知识沉淀」：绝大多数快讯看完即焚，只有经过你思考、点星或写下两句批注的内容，才值得进入长期检索库。"
+        ]
+      },
+      {
+        id: "a5",
+        feed: "透明日报",
+        badge: "透",
+        badgeColor: "#0f766e",
+        cat: "资讯",
+        time: "3 天前",
+        date: "2026-12-13 09:00",
+        title: "每日技术精选：SQLite FTS5 中文检索与零依赖 Web 应用",
+        excerpt: "汇总今日值得关注的前端、数据库与开源生态更新，精简无广告直达要点。",
+        cover: "linear-gradient(135deg, #115e59, #0d9488 55%, #34d399)",
+        coverLabel: "XLAB DAILY",
+        starred: false,
+        unread: true,
+        note: "",
+        body: [
+          "今日精选聚焦在边缘计算与轻量存储方向：如何在单板计算机（ARM64）上利用 SQLite WAL 模式与 trigram 分词，在纯 CPU 环境下跑出亚毫秒级的个人全文检索体验。"
+        ]
+      }
+    ];
+
+    const STYLES = [
+      {
+        id: "folo",
+        name: "1. Folo 现代三栏",
+        dot: "#ff5c00",
+        desc: "参考 Folo / Arc：极净纯白底 + 暖橙强调，精细线性 SVG 图标，列表带圆角封面缩略图，清爽轻快。",
+        tags: ["亮色极净", "三栏布局", "带缩略图", "现代感最强"],
+      },
+      {
+        id: "reeder",
+        name: "2. Reeder 纸墨书刊",
+        dot: "#b84a27",
+        desc: "参考 Reeder 5 / 独立杂志：温润米黄纸感底色 + 衬线排版 + 赤陶朱红，零塑料卡片感，读长文/论文极度护眼。",
+        tags: ["暖纸护眼", "衬线排版", "杂志气质", "适合深度阅读"],
+      },
+      {
+        id: "linear",
+        name: "3. Linear 极客暗黑",
+        dot: "#818cf8",
+        desc: "参考 Linear / Raycast：纯炭黑 + 极微弱 1px 玻璃边框 + ⌘K 命令栏 + 高信息密度紧凑列表，一屏扫更多标题。",
+        tags: ["高级暗黑", "高密度列表", "键盘流效率", "极客克制"],
+      },
+      {
+        id: "magazine",
+        name: "4. 杂志卡片 + 滑出抽屉",
+        dot: "#0ea5e9",
+        desc: "参考 Feedly / Notion Gallery：彻底取消拥挤三栏！宽阔图文卡片网格浏览，点击文章右侧平滑滑出沉浸阅读抽屉。",
+        tags: ["卡片瀑布流", "宽屏不压抑", "右侧阅读抽屉", "视觉冲击强"],
+      },
+      {
+        id: "zen",
+        name: "5. Zen 极简单栏沉浸",
+        dot: "#111111",
+        desc: "参考 Miniflux / iA Writer：极致减法，无左侧常驻边栏，顶部一条极简导航，居中大留白标题流，点开全屏纯粹读正文。",
+        tags: ["零侧栏干扰", "极致留白", "黑白纯粹", "快速清零未读"],
+      },
+    ];
+
+    let activeStyle = "folo";
+    let selectedId = "a1";
+    let s4DrawerOpen = false;
+    let s5Reading = false;
+
+    function toggleStar(id, ev) {
+      if (ev) ev.stopPropagation();
+      const art = ARTICLES.find(a => a.id === id);
+      if (art) art.starred = !art.starred;
+      renderStage();
+    }
+
+    function pickArticle(id) {
+      selectedId = id;
+      const art = ARTICLES.find(a => a.id === id);
+      if (art) art.unread = false;
+      if (activeStyle === "magazine") s4DrawerOpen = true;
+      if (activeStyle === "zen") s5Reading = true;
+      renderStage();
+    }
+
+    function renderTabs() {
+      document.getElementById("styleTabs").innerHTML = STYLES.map(s => `
+        <button class="tab-btn ${s.id === activeStyle ? "active" : ""}" onclick="selectStyle('${s.id}')">
+          <span class="swatch" style="background:${s.dot}"></span>
+          ${s.name}
+        </button>
+      `).join("");
+
+      const cur = STYLES.find(s => s.id === activeStyle);
+      document.getElementById("descStrip").innerHTML = `
+        <div><strong>${cur.name}</strong> — ${cur.desc}</div>
+        <div class="desc-tags">${cur.tags.map(t => `<span class="desc-tag">${t}</span>`).join("")}</div>
+      `;
+    }
+
+    function selectStyle(id) {
+      activeStyle = id;
+      s4DrawerOpen = false;
+      s5Reading = false;
+      renderTabs();
+      renderStage();
+    }
+
+    function renderFolo() {
+      const art = ARTICLES.find(a => a.id === selectedId) || ARTICLES[0];
+      return `
+        <div class="s1">
+          <aside class="s1-side">
+            <div class="s1-top">
+              <div class="s1-brand"><div class="s1-logo">${ICONS.rss}</div><span>FlowRSS</span></div>
+              <span class="s1-sync">Continuum</span>
+            </div>
+            <div class="s1-view-tabs">
+              <button class="s1-vtab active" title="全部未读">${ICONS.inbox}</button>
+              <button class="s1-vtab" title="今日">${ICONS.sun}</button>
+              <button class="s1-vtab" title="收藏">${ICONS.star}</button>
+              <button class="s1-vtab" title="搜索">${ICONS.search}</button>
+            </div>
+            <div>
+              <div class="s1-sec-lbl">计算机科学</div>
+              <div class="s1-nav active"><span class="s1-fav" style="background:#2563eb">科</span><span>科学空间</span><span class="s1-cnt">3</span></div>
+              <div class="s1-nav"><span class="s1-fav" style="background:#7c3aed">Ax</span><span>ArXiv Daily</span><span class="s1-cnt">12</span></div>
+              <div class="s1-sec-lbl" style="margin-top:8px;">资讯与周刊</div>
+              <div class="s1-nav"><span class="s1-fav" style="background:#ea580c">潮</span><span>潮流周刊</span><span class="s1-cnt">5</span></div>
+              <div class="s1-nav"><span class="s1-fav" style="background:#dc2626">少</span><span>少数派</span><span class="s1-cnt">8</span></div>
+              <div class="s1-nav"><span class="s1-fav" style="background:#0f766e">透</span><span>透明日报</span><span class="s1-cnt">2</span></div>
+            </div>
+          </aside>
+
+          <section class="s1-list">
+            <div class="s1-list-head">
+              <div>
+                <div style="font-weight:700;font-size:15px;">全部未读</div>
+                <div style="font-size:11.5px;color:#a1a1aa;">刚刚同步 · 27 个订阅源</div>
+              </div>
+              <div style="display:flex;gap:4px;">
+                <button class="s1-ibtn" title="全部标已读">${ICONS.check}</button>
+                <button class="s1-ibtn" title="刷新">${ICONS.refresh}</button>
+              </div>
+            </div>
+            <div class="s1-list-body">
+              ${ARTICLES.map(a => `
+                <div class="s1-card ${a.id === selectedId ? "selected" : ""}" onclick="pickArticle('${a.id}')">
+                  <div style="flex:1;min-width:0;">
+                    <div style="font-size:11.5px;color:#71717a;display:flex;align-items:center;gap:6px;margin-bottom:3px;">
+                      ${a.unread ? '<span class="s1-dot"></span>' : ""}
+                      <span style="font-weight:600;color:#52525b;">${a.feed}</span>
+                      <span>· ${a.time}</span>
+                    </div>
+                    <div style="font-size:13.5px;font-weight:650;line-height:1.4;color:#18181b;margin-bottom:4px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">${a.title}</div>
+                    <div style="font-size:12px;color:#71717a;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">${a.excerpt}</div>
+                  </div>
+                  <div class="s1-thumb" style="background:${a.cover};">${a.badge}</div>
+                </div>
+              `).join("")}
+            </div>
+          </section>
+
+          <main class="s1-reader">
+            <div class="s1-rbar">
+              <div style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:#71717a;">
+                <span class="s1-fav" style="background:${art.badgeColor}">${art.badge}</span>
+                <strong style="color:#27272a;">${art.feed}</strong>
+                <span>· ${art.date}</span>
+              </div>
+              <div style="display:flex;gap:4px;">
+                <button class="s1-ibtn ${art.starred ? "starred" : ""}" onclick="toggleStar('${art.id}', event)" title="收藏到 Continuum">${art.starred ? ICONS.starFill : ICONS.star}</button>
+                <button class="s1-ibtn" title="打开原文">${ICONS.external}</button>
+              </div>
+            </div>
+            <div class="s1-rbody">
+              <div class="s1-art">
+                <h1 style="font-size:24px;line-height:1.32;font-weight:750;letter-spacing:-0.02em;margin:0 0 16px;">${art.title}</h1>
+                ${art.starred ? `
+                  <div style="background:#fff7ed;border:1px solid #fed7aa;border-radius:12px;padding:12px 15px;margin-bottom:20px;font-size:13px;color:#9a3412;">
+                    <div style="font-weight:650;margin-bottom:4px;display:flex;align-items:center;gap:6px;">${ICONS.spark} 已存入 Continuum Vault（AI / MCP 可检索）</div>
+                    <div>${art.note || "点击此处写下你的阅读批注，下次问 AI 可直接引用这篇文章。"}</div>
+                  </div>
+                ` : ""}
+                <div style="height:170px;border-radius:14px;background:${art.cover};margin-bottom:22px;padding:20px;display:flex;align-items:flex-end;color:#fff;font-weight:700;letter-spacing:0.08em;font-size:12px;">${art.coverLabel}</div>
+                ${art.body.map(p => `<p style="font-size:15.5px;line-height:1.82;color:#27272a;margin:0 0 16px;">${p}</p>`).join("")}
+              </div>
+            </div>
+          </main>
+        </div>
+      `;
+    }
+
+    function renderReeder() {
+      const art = ARTICLES.find(a => a.id === selectedId) || ARTICLES[0];
+      return `
+        <div class="s2">
+          <aside class="s2-side">
+            <div class="s2-brand">
+              <span>Continuum</span>
+              <span style="font-family:sans-serif;font-size:11px;font-weight:600;color:#b84a27;">已同步</span>
+            </div>
+            <div>
+              <div class="s2-nav active">${ICONS.inbox}<span>未读收件箱</span><span style="margin-left:auto;font-size:12px;">14</span></div>
+              <div class="s2-nav">${ICONS.sun}<span>今日刊</span><span style="margin-left:auto;font-size:12px;">5</span></div>
+              <div class="s2-nav">${ICONS.star}<span>典藏与批注</span><span style="margin-left:auto;font-size:12px;">2</span></div>
+            </div>
+            <div style="border-top:1px solid #e3dccf;padding-top:12px;">
+              <div style="font-size:11px;letter-spacing:0.08em;color:#8c8275;padding:0 10px 6px;">订阅目录</div>
+              <div class="s2-nav"><span>科学空间</span><span style="margin-left:auto;font-size:11.5px;color:#8c8275;">3</span></div>
+              <div class="s2-nav"><span>ArXiv Daily</span><span style="margin-left:auto;font-size:11.5px;color:#8c8275;">12</span></div>
+              <div class="s2-nav"><span>潮流周刊</span><span style="margin-left:auto;font-size:11.5px;color:#8c8275;">5</span></div>
+              <div class="s2-nav"><span>少数派</span><span style="margin-left:auto;font-size:11.5px;color:#8c8275;">8</span></div>
+            </div>
+          </aside>
+
+          <section class="s2-list">
+            <div style="padding:16px 18px 12px;border-bottom:1px solid #e3dccf;display:flex;justify-content:space-between;align-items:baseline;">
+              <span style="font-family:Georgia,serif;font-size:16px;font-weight:700;">未读收件箱</span>
+              <span style="font-size:12px;color:#8c8275;">全部已读</span>
+            </div>
+            <div style="flex:1;overflow-y:auto;">
+              ${ARTICLES.map(a => `
+                <div class="s2-item ${a.id === selectedId ? "selected" : ""}" onclick="pickArticle('${a.id}')">
+                  <div style="display:flex;justify-content:space-between;font-size:11.5px;color:#8c8275;">
+                    <span style="font-weight:600;color:${a.unread ? "#b84a27" : "#787066"};">${a.feed}</span>
+                    <span>${a.time}</span>
+                  </div>
+                  <div class="s2-title">${a.title}</div>
+                  <div style="font-size:12.5px;color:#6e655b;line-height:1.5;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">${a.excerpt}</div>
+                </div>
+              `).join("")}
+            </div>
+          </section>
+
+          <main class="s2-reader">
+            <div style="padding:12px 26px;border-bottom:1px solid #ede6da;display:flex;justify-content:space-between;align-items:center;color:#7a7064;">
+              <span style="font-size:12px;letter-spacing:0.04em;">${art.cat} · ${art.feed}</span>
+              <div style="display:flex;gap:14px;align-items:center;">
+                <button onclick="toggleStar('${art.id}', event)" style="border:none;background:none;cursor:pointer;color:${art.starred ? "#b84a27" : "#7a7064"};display:inline-flex;align-items:center;gap:4px;font-size:12.5px;">
+                  ${art.starred ? ICONS.starFill : ICONS.star}<span>${art.starred ? "已典藏" : "典藏"}</span>
+                </button>
+                <span style="cursor:pointer;">${ICONS.external}</span>
+              </div>
+            </div>
+            <div style="flex:1;overflow-y:auto;padding:34px 48px 64px;">
+              <div style="max-width:610px;margin:0 auto;">
+                <div style="font-size:12px;color:#8c8275;letter-spacing:0.06em;">${art.date}</div>
+                <h1 class="s2-art-title">${art.title}</h1>
+                ${art.starred ? `
+                  <div class="s2-note">
+                    <div style="font-size:11.5px;font-weight:700;color:#b84a27;margin-bottom:4px;">CONTINUUM 个人批注</div>
+                    ${art.note || "已归档离线全文至 Continuum，点击补充读后批注…"}
+                  </div>
+                ` : ""}
+                <div class="s2-prose">
+                  ${art.body.map(p => `<p style="margin:0 0 18px;">${p}</p>`).join("")}
+                </div>
+              </div>
+            </div>
+          </main>
+        </div>
+      `;
+    }
+
+    function renderLinear() {
+      const art = ARTICLES.find(a => a.id === selectedId) || ARTICLES[0];
+      return `
+        <div class="s3">
+          <aside class="s3-side">
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:2px 6px;">
+              <span style="font-weight:650;font-size:13.5px;letter-spacing:-0.01em;color:#f3f4f6;">Continuum / RSS</span>
+              <span style="width:7px;height:7px;border-radius:50%;background:#34d399;" title="Continuum Connected"></span>
+            </div>
+            <div class="s3-cmd">
+              <span style="display:inline-flex;align-items:center;gap:6px;">${ICONS.search} 搜索 / 跳转</span>
+              <span class="s3-kbd">⌘K</span>
+            </div>
+            <div>
+              <div class="s3-nav active">${ICONS.inbox}<span>Inbox</span><span style="margin-left:auto;font-family:monospace;font-size:11px;color:#818cf8;">14</span></div>
+              <div class="s3-nav">${ICONS.star}<span>Saved · Vault</span><span style="margin-left:auto;font-family:monospace;font-size:11px;">2</span></div>
+              <div class="s3-nav">${ICONS.sun}<span>Today</span><span style="margin-left:auto;font-family:monospace;font-size:11px;">5</span></div>
+            </div>
+            <div style="border-top:1px solid rgba(255,255,255,0.06);padding-top:10px;">
+              <div style="font-size:10.5px;color:#5b6270;padding:0 9px 5px;text-transform:uppercase;letter-spacing:0.06em;">Feeds</div>
+              <div class="s3-nav"><span style="color:#60a5fa;">●</span><span>科学空间</span><span style="margin-left:auto;font-family:monospace;font-size:11px;">3</span></div>
+              <div class="s3-nav"><span style="color:#a78bfa;">●</span><span>ArXiv Daily</span><span style="margin-left:auto;font-family:monospace;font-size:11px;">12</span></div>
+              <div class="s3-nav"><span style="color:#fb923c;">●</span><span>潮流周刊</span><span style="margin-left:auto;font-family:monospace;font-size:11px;">5</span></div>
+              <div class="s3-nav"><span style="color:#f87171;">●</span><span>少数派</span><span style="margin-left:auto;font-family:monospace;font-size:11px;">8</span></div>
+            </div>
+          </aside>
+
+          <section class="s3-list">
+            <div style="padding:11px 14px;border-bottom:1px solid rgba(255,255,255,0.07);display:flex;align-items:center;justify-content:space-between;">
+              <span style="font-size:13px;font-weight:600;">Inbox <span style="color:#6b7280;font-weight:400;margin-left:4px;">5 items</span></span>
+              <div style="display:flex;gap:8px;color:#6b7280;">
+                <span class="s3-kbd">j/k</span>
+                <span class="s3-kbd">s</span>
+                <span class="s3-kbd">m</span>
+              </div>
+            </div>
+            <div style="flex:1;overflow-y:auto;">
+              ${ARTICLES.map(a => `
+                <div class="s3-row ${a.id === selectedId ? "selected" : ""}" onclick="pickArticle('${a.id}')">
+                  <div style="display:flex;align-items:center;gap:7px;font-size:11.5px;color:#6b7280;">
+                    <span style="width:6px;height:6px;border-radius:50%;background:${a.unread ? "#818cf8" : "transparent"};"></span>
+                    <span style="color:#9ca3af;">${a.feed}</span>
+                    ${a.starred ? '<span style="color:#fbbf24;">★</span>' : ""}
+                    <span style="margin-left:auto;font-family:monospace;font-size:11px;">${a.time}</span>
+                  </div>
+                  <div style="font-size:13.2px;font-weight:${a.unread ? "600" : "450"};color:${a.unread ? "#f3f4f6" : "#9ca3af"};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${a.title}</div>
+                  <div style="font-size:12px;color:#636a78;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${a.excerpt}</div>
+                </div>
+              `).join("")}
+            </div>
+          </section>
+
+          <main class="s3-reader">
+            <div style="padding:10px 22px;border-bottom:1px solid rgba(255,255,255,0.07);display:flex;align-items:center;justify-content:space-between;">
+              <div style="display:flex;gap:8px;align-items:center;">
+                <span class="s3-pill">${art.cat}</span>
+                <span style="font-size:12px;color:#6b7280;">${art.feed} · ${art.date}</span>
+              </div>
+              <button onclick="toggleStar('${art.id}', event)" style="border:1px solid rgba(255,255,255,0.1);background:${art.starred ? "rgba(129,140,248,0.16)" : "transparent"};color:${art.starred ? "#c7d2fe" : "#9ca3af"};padding:4px 10px;border-radius:6px;font-size:12px;cursor:pointer;display:inline-flex;align-items:center;gap:5px;">
+                ${art.starred ? ICONS.starFill : ICONS.star} ${art.starred ? "Saved in Vault" : "Save (s)"}
+              </button>
+            </div>
+            <div style="flex:1;overflow-y:auto;padding:30px 40px 60px;">
+              <div style="max-width:650px;margin:0 auto;">
+                <h1 style="font-size:23px;line-height:1.35;font-weight:650;letter-spacing:-0.02em;color:#f9fafb;margin:0 0 18px;">${art.title}</h1>
+                ${art.starred ? `
+                  <div style="background:#13151c;border:1px solid rgba(129,140,248,0.28);border-radius:10px;padding:12px 14px;margin-bottom:20px;font-size:13px;color:#cbd5e1;">
+                    <div style="font-family:monospace;font-size:11px;color:#818cf8;margin-bottom:5px;">reading/bookmark · synced to Continuum</div>
+                    ${art.note || "Add a structured note for MCP search..."}
+                  </div>
+                ` : ""}
+                ${art.body.map(p => `<p style="font-size:15px;line-height:1.82;color:#c2c7d1;margin:0 0 16px;">${p}</p>`).join("")}
+              </div>
+            </div>
+          </main>
+        </div>
+      `;
+    }
+
+    function renderMagazine() {
+      const art = ARTICLES.find(a => a.id === selectedId) || ARTICLES[0];
+      return `
+        <div class="s4">
+          <aside class="s4-side">
+            <div style="font-weight:800;font-size:16px;letter-spacing:-0.03em;display:flex;align-items:center;gap:8px;padding:0 6px;">
+              <span style="width:24px;height:24px;border-radius:7px;background:#0ea5e9;color:#fff;display:grid;place-items:center;">${ICONS.rss}</span>
+              Continuum
+            </div>
+            <div>
+              <div class="s1-nav active" style="background:#e0f2fe;color:#0284c7;">${ICONS.sun}<span>今日精选</span><span class="s1-cnt" style="color:#0284c7;">5</span></div>
+              <div class="s1-nav">${ICONS.inbox}<span>全部未读</span><span class="s1-cnt">14</span></div>
+              <div class="s1-nav">${ICONS.star}<span>Continuum 收藏</span><span class="s1-cnt">2</span></div>
+            </div>
+            <div style="border-top:1px solid #f1f5f9;padding-top:10px;">
+              <div style="font-size:11px;font-weight:600;color:#94a3b8;padding:0 8px 6px;">频道</div>
+              <div class="s1-nav"><span>计算机科学</span><span class="s1-cnt">15</span></div>
+              <div class="s1-nav"><span>资讯与周刊</span><span class="s1-cnt">15</span></div>
+              <div class="s1-nav"><span>资源与折扣</span><span class="s1-cnt">4</span></div>
+            </div>
+          </aside>
+
+          <div class="s4-main">
+            <div style="background:#ffffff;border-bottom:1px solid #e5e7eb;padding:14px 24px;display:flex;align-items:center;justify-content:space-between;">
+              <div>
+                <div style="font-size:17px;font-weight:750;letter-spacing:-0.02em;">今日精选</div>
+                <div style="font-size:12px;color:#64748b;">点击任意卡片，右侧滑出沉浸阅读器</div>
+              </div>
+              <div style="display:flex;gap:8px;align-items:center;">
+                <span style="font-size:12px;color:#15803d;background:#dcfce7;padding:4px 10px;border-radius:999px;font-weight:600;">Continuum 已同步</span>
+                <button class="s1-ibtn">${ICONS.refresh}</button>
+              </div>
+            </div>
+
+            <div class="s4-grid">
+              ${ARTICLES.map(a => `
+                <div class="s4-card" onclick="pickArticle('${a.id}')">
+                  <div class="s4-cover" style="background:${a.cover};">
+                    <div style="display:flex;justify-content:space-between;align-items:center;">
+                      <span style="font-size:11px;font-weight:700;background:rgba(0,0,0,0.22);backdrop-filter:blur(6px);padding:3px 9px;border-radius:999px;">${a.feed}</span>
+                      <button onclick="toggleStar('${a.id}', event)" style="border:none;background:rgba(0,0,0,0.22);color:${a.starred ? "#fde047" : "#fff"};width:28px;height:28px;border-radius:50%;display:grid;place-items:center;cursor:pointer;">${a.starred ? ICONS.starFill : ICONS.star}</button>
+                    </div>
+                    <div style="font-size:10.5px;letter-spacing:0.1em;opacity:0.88;font-weight:700;">${a.coverLabel}</div>
+                  </div>
+                  <div style="padding:14px 15px 16px;display:flex;flex-direction:column;gap:7px;flex:1;">
+                    <div style="font-size:14.5px;font-weight:700;line-height:1.4;color:#0f172a;">${a.title}</div>
+                    <div style="font-size:12.5px;color:#64748b;line-height:1.55;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;">${a.excerpt}</div>
+                    <div style="margin-top:auto;padding-top:6px;display:flex;justify-content:space-between;font-size:11.5px;color:#94a3b8;">
+                      <span>${a.cat}</span>
+                      <span>${a.time}</span>
+                    </div>
+                  </div>
+                </div>
+              `).join("")}
+            </div>
+          </div>
+
+          <!-- Slide-over Reading Drawer -->
+          <div class="s4-drawer-bg ${s4DrawerOpen ? "open" : ""}" onclick="if(event.target===this){s4DrawerOpen=false;renderStage();}">
+            <div class="s4-drawer">
+              <div style="padding:12px 20px;border-bottom:1px solid #e5e7eb;display:flex;justify-content:space-between;align-items:center;">
+                <span style="font-size:13px;font-weight:600;color:#475569;">${art.feed} · ${art.date}</span>
+                <div style="display:flex;gap:6px;">
+                  <button class="s1-ibtn ${art.starred ? "starred" : ""}" onclick="toggleStar('${art.id}', event)">${art.starred ? ICONS.starFill : ICONS.star}</button>
+                  <button class="s1-ibtn" onclick="s4DrawerOpen=false;renderStage();">${ICONS.x}</button>
+                </div>
+              </div>
+              <div style="flex:1;overflow-y:auto;padding:28px 36px 56px;">
+                <h1 style="font-size:24px;line-height:1.35;font-weight:750;margin:0 0 18px;color:#0f172a;">${art.title}</h1>
+                ${art.starred ? `<div style="background:#f0f9ff;border:1px solid #bae6fd;padding:12px 14px;border-radius:10px;margin-bottom:20px;font-size:13px;color:#0369a1;"><strong>★ 已归档至 Continuum：</strong>${art.note || "已保存离线全文，支持添加批注。"}</div>` : ""}
+                ${art.body.map(p => `<p style="font-size:15.5px;line-height:1.85;color:#334155;margin:0 0 16px;">${p}</p>`).join("")}
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderZen() {
+      const art = ARTICLES.find(a => a.id === selectedId) || ARTICLES[0];
+      return `
+        <div class="s5">
+          <nav class="s5-bar">
+            <div style="font-weight:750;font-size:15px;letter-spacing:-0.02em;cursor:pointer;" onclick="s5Reading=false;renderStage();">Continuum.</div>
+            <div class="s5-links">
+              <span class="${!s5Reading ? "active" : ""}" onclick="s5Reading=false;renderStage();">未读 (14)</span>
+              <span>今日</span>
+              <span>收藏 (2)</span>
+              <span>订阅源 ▾</span>
+            </div>
+            <div style="font-size:12px;color:#737373;display:flex;align-items:center;gap:12px;">
+              <span>已连接 Vault</span>
+              <span style="cursor:pointer;">${ICONS.refresh}</span>
+            </div>
+          </nav>
+
+          <div class="s5-body">
+            <div class="s5-stream">
+              ${!s5Reading ? `
+                <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:12px;">
+                  <h2 style="font-size:24px;font-weight:750;letter-spacing:-0.03em;margin:0;">未读流</h2>
+                  <span style="font-size:12.5px;color:#737373;cursor:pointer;">全部标为已读</span>
+                </div>
+                ${ARTICLES.map(a => `
+                  <div class="s5-row" onclick="pickArticle('${a.id}')">
+                    <div style="min-width:0;">
+                      <div class="s5-row-title">${a.title}</div>
+                      <div style="font-size:13.5px;color:#737373;margin-top:6px;line-height:1.55;">${a.excerpt}</div>
+                    </div>
+                    <div style="text-align:right;flex-shrink:0;font-size:12px;color:#a3a3a3;">
+                      <div style="color:#525252;font-weight:500;">${a.feed}</div>
+                      <div style="margin-top:3px;">${a.time}</div>
+                    </div>
+                  </div>
+                `).join("")}
+              ` : `
+                <button class="s5-back" onclick="s5Reading=false;renderStage();">${ICONS.back} 返回未读流</button>
+                <div style="font-size:12.5px;color:#737373;margin-bottom:8px;">${art.feed} · ${art.date}</div>
+                <h1 style="font-size:28px;line-height:1.32;font-weight:750;letter-spacing:-0.025em;margin:0 0 22px;">${art.title}</h1>
+                <div style="display:flex;gap:10px;margin-bottom:26px;">
+                  <button onclick="toggleStar('${art.id}', event)" style="padding:6px 13px;border-radius:999px;border:1px solid ${art.starred ? "#111" : "#e5e5e5"};background:${art.starred ? "#111" : "#fff"};color:${art.starred ? "#fff" : "#404040"};font-size:12.5px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;">
+                    ${art.starred ? ICONS.starFill : ICONS.star} ${art.starred ? "已收藏至 Continuum" : "收藏到 Continuum"}
+                  </button>
+                  <button style="padding:6px 13px;border-radius:999px;border:1px solid #e5e5e5;background:#fff;color:#404040;font-size:12.5px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;">
+                    ${ICONS.external} 原文链接
+                  </button>
+                </div>
+                ${art.starred ? `<div style="border-top:1px solid #e5e5e5;border-bottom:1px solid #e5e5e5;padding:14px 0;margin-bottom:24px;font-size:14px;color:#404040;"><strong style="color:#111;">笔记：</strong>${art.note || "已归档到 Continuum，点此记录想法…"}</div>` : ""}
+                ${art.body.map(p => `<p style="font-size:16.5px;line-height:1.9;color:#262626;margin:0 0 18px;">${p}</p>`).join("")}
+              `}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderStage() {
+      const host = document.getElementById("stageFrame");
+      const map = {
+        folo: renderFolo,
+        reeder: renderReeder,
+        linear: renderLinear,
+        magazine: renderMagazine,
+        zen: renderZen,
+      };
+      host.innerHTML = map[activeStyle]();
+    }
+
+    window.selectStyle = selectStyle;
+    window.pickArticle = pickArticle;
+    window.toggleStar = toggleStar;
+    renderTabs();
+    renderStage();
+  </script>
+</body>
+</html>

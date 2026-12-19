@@ -243,6 +243,7 @@ class QueryRecordsRequest(BaseModel):
     domains: list[str] | None = None
     roles: list[str] | None = None
     kind: str | None = None
+    kinds: list[str] | None = None
     source_id: str | None = None
     where: dict[str, Any] | None = None
     tags: list[str] | None = None
@@ -273,7 +274,8 @@ class SearchRequest(BaseModel):
         default=None, description="Required source-declared action state. Omit to infer, or use any for topic search."
     )
     domains: list[str] | None = None
-    roles: list[str] | None = None  # Defaults to ["fact", "entity"] (excludes "catalog" noise)
+    include_reference: bool = False
+    roles: list[str] | None = None  # Deprecated legacy filter; table reference_only now governs default search scope
     top_k: int = Field(default=10, ge=1, le=50)
     version: int | None = Field(default=None, ge=1)
     lexical_only: bool = False
@@ -1741,6 +1743,7 @@ def create_backend_app(
         domains: list[str] | None,
         roles: list[RecordRole] | None,
         kind: str | None,
+        kinds: list[str] | None = None,
         source_id: str | None,
         where: dict[str, Any] | None,
         tags: list[str] | None,
@@ -1765,6 +1768,7 @@ def create_backend_app(
                 domains=eff_domains,
                 roles=roles,
                 event_type=kind,
+                event_types=kinds,
                 source_id=source_id,
                 where=where,
                 tags=tags,
@@ -1811,6 +1815,7 @@ def create_backend_app(
         role: str | None = Query(default=None),
         roles: str | None = Query(default=None),
         kind: str | None = Query(default=None),
+        kinds: str | None = Query(default=None),
         source_id: str | None = Query(default=None),
         where: str | None = Query(default=None, description="JSON filter object over data"),
         tags: str | None = Query(default=None),
@@ -1848,11 +1853,13 @@ def create_backend_app(
             parsed_where = raw_w
 
         tag_list = [t.strip() for t in tags.split(",") if t.strip()] if tags else None
+        kind_list = [k.strip() for k in kinds.split(",") if k.strip()] if kinds else None
         return _run_records_query(
             client=client,
             domains=dom_list,
             roles=parsed_roles,
             kind=kind,
+            kinds=kind_list,
             source_id=source_id,
             where=parsed_where,
             tags=tag_list,
@@ -1876,6 +1883,7 @@ def create_backend_app(
             domains=req.domains,
             roles=_parse_roles(req.roles),
             kind=req.kind,
+            kinds=req.kinds,
             source_id=req.source_id,
             where=req.where,
             tags=req.tags,
@@ -2465,12 +2473,16 @@ def create_backend_app(
     def run_search(req: SearchRequest, request: Request, client: AppClientRecord, trace: dict | None) -> dict[str, Any]:
         eff_domains = _resolve_read_domains(client, req.domains)
         explicit_roles = req.roles is not None
-        eff_roles = (
-            _parse_roles(req.roles)
-            if explicit_roles
-            else ([RecordRole.FACT, RecordRole.ENTITY, RecordRole.CATALOG] if req.kind else [RecordRole.FACT, RecordRole.ENTITY])
-        )
-        allow_declared_catalog = not explicit_roles
+        ref_tables = state.index.list_reference_tables(eff_domains)
+        if explicit_roles:
+            eff_roles: list[RecordRole] | None = _parse_roles(req.roles)
+            exclude_tables: list[tuple[str, str]] | None = None
+        elif req.kind or req.include_reference:
+            eff_roles = None
+            exclude_tables = None
+        else:
+            eff_roles = [RecordRole.FACT, RecordRole.ENTITY]
+            exclude_tables = ref_tables or None
         target_ver = req.version if req.version is not None else state.index.get_active_version()
         try:
             zone = search_timezone(req.timezone)
@@ -2481,24 +2493,10 @@ def create_backend_app(
         schemas = state.index.list_table_schemas(eff_domains, kind=req.kind)
         table_stats = state.index.table_catalog_stats(
             domains=eff_domains,
-            roles=eff_roles,
+            roles=eff_roles if explicit_roles else None,
             archive_version=target_ver,
             max_privacy_level=client.max_privacy_level,
         )
-        if allow_declared_catalog and RecordRole.CATALOG not in eff_roles:
-            declared_catalog_ids = {
-                f"{t.domain}/{t.kind}" for t in schemas if t.definition.search_role == RecordRole.CATALOG
-            }
-            if declared_catalog_ids:
-                cat_stats = state.index.table_catalog_stats(
-                    domains=eff_domains,
-                    roles=[RecordRole.CATALOG],
-                    archive_version=target_ver,
-                    max_privacy_level=client.max_privacy_level,
-                )
-                for tid in declared_catalog_ids:
-                    if tid in cat_stats:
-                        table_stats[tid] = cat_stats[tid]
         catalog = build_table_catalog(schemas, stats=table_stats)
         question = f"{req.previous_query}；追问：{req.query}" if req.previous_query else req.query
         fallback: str | None = None
@@ -2531,7 +2529,7 @@ def create_backend_app(
                 zone=zone, bounds=bounds, roles=eff_roles, privacy=client.max_privacy_level,
                 evidence=req.evidence, version=target_ver, limit=req.top_k,
                 scan_limit=structured_record_limit, trace=trace,
-                allow_declared_catalog=allow_declared_catalog,
+                exclude_tables=exclude_tables, explicit_roles=explicit_roles,
             )
             assert structured is not None
             search_plan["intent_source"] = "template"
@@ -2547,7 +2545,7 @@ def create_backend_app(
             )
             return {
                 "archive_version": target_ver, "privacy_floor": int(client.max_privacy_level),
-                "roles": [r.value for r in out_roles], "mode": mode,
+                "roles": [r.value for r in (out_roles or [])], "mode": mode,
                 "search_plan": search_plan, "count": len(rows), "results": rows, "structured": structured,
             }
 
@@ -2588,7 +2586,7 @@ def create_backend_app(
                     )
                     return {
                         "archive_version": target_ver, "privacy_floor": int(client.max_privacy_level),
-                        "roles": [r.value for r in eff_roles], "mode": "structured",
+                        "roles": [r.value for r in (eff_roles or [])], "mode": "structured",
                         "search_plan": search_plan, "count": 0, "results": [], "structured": structured,
                     }
 
@@ -2604,7 +2602,7 @@ def create_backend_app(
                 )
                 return {
                     "archive_version": target_ver, "privacy_floor": int(client.max_privacy_level),
-                    "roles": [r.value for r in eff_roles], "mode": "structured",
+                    "roles": [r.value for r in (eff_roles or [])], "mode": "structured",
                     "search_plan": search_plan, "count": 0, "results": [], "structured": structured,
                 }
 
@@ -2620,7 +2618,7 @@ def create_backend_app(
                     zone=zone, bounds=bounds, roles=eff_roles, privacy=client.max_privacy_level,
                     evidence=req.evidence, version=target_ver, limit=req.top_k,
                     scan_limit=structured_record_limit, trace=trace,
-                    allow_declared_catalog=allow_declared_catalog,
+                    exclude_tables=exclude_tables, explicit_roles=explicit_roles,
                 )
                 if mode != "search":
                     assert structured is not None
@@ -2635,7 +2633,7 @@ def create_backend_app(
                     )
                     return {
                         "archive_version": target_ver, "privacy_floor": int(client.max_privacy_level),
-                        "roles": [r.value for r in out_roles], "mode": mode,
+                        "roles": [r.value for r in (out_roles or [])], "mode": mode,
                         "search_plan": search_plan, "count": len(rows), "results": rows, "structured": structured,
                     }
                 planned_topic = search_plan.get("topic")
@@ -2656,7 +2654,7 @@ def create_backend_app(
                 topic=planned_topic, start=req.start, end=req.end, planned_windows=planned_windows,
                 timezone_name=req.timezone, evidence=req.evidence, planned_evidence=planned_evidence,
                 intent_source="literal" if req.lexical_only else intent_source,
-                domains=eff_domains, roles=eff_roles, kind=req.kind,
+                domains=eff_domains, roles=eff_roles, exclude_tables=exclude_tables, kind=req.kind,
                 archive_version=target_ver, max_privacy_level=client.max_privacy_level,
                 limit=req.top_k,
             )
@@ -2680,7 +2678,7 @@ def create_backend_app(
         return {
             "archive_version": target_ver,
             "privacy_floor": int(client.max_privacy_level),
-            "roles": [r.value for r in eff_roles],
+            "roles": [r.value for r in (eff_roles or [])],
             "mode": mode,
             "search_plan": plan.model_dump(mode="json"),
             "count": len(results),

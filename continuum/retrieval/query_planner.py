@@ -195,10 +195,8 @@ class TableCatalog:
             if defn.search_aliases:
                 item["aliases"] = list(defn.search_aliases)
             st = self.stats.get(tid) if has_stats else None
-            if defn.search_role is not None:
-                item["role"] = defn.search_role.value
-            elif st and st.get("role"):
-                item["role"] = str(st["role"])
+            if defn.reference_only:
+                item["reference_only"] = True
             if has_stats:
                 rec_count = int(st.get("count", 0)) if st else 0
                 item["records"] = rec_count
@@ -856,7 +854,7 @@ def execute_unified_plan(
     serialize_for_report: Callable[[EventRecord, AppClientRecord], tuple[dict[str, Any], int]] | None,
     zone: ZoneInfo,
     bounds: tuple[datetime | None, datetime | None],
-    roles: list[RecordRole],
+    roles: list[RecordRole] | None,
     privacy: PrivacyLevel,
     evidence: EvidenceState | Literal["any"] | None,
     version: int,
@@ -866,7 +864,8 @@ def execute_unified_plan(
     count_redactions: bool = False,
     now: datetime | None = None,
     trace: dict[str, Any] | None = None,
-    allow_declared_catalog: bool = False,
+    exclude_tables: list[tuple[str, str]] | None = None,
+    explicit_roles: bool = False,
 ) -> tuple[str, dict[str, Any], dict[str, Any] | None, list[dict[str, Any]], int, list[RecordRole]]:
     """Deterministically validate and execute a UnifiedPlanDraft.
 
@@ -917,13 +916,7 @@ def execute_unified_plan(
             windows, ok = _merge_windows(op.dates, date_map, bounds)
             if not ok:
                 return "structured", base_plan, {"operation": "unresolved", "reason": "uncertain_conditions"}, [], 0, roles
-            if tbl.definition.search_role:
-                if tbl.definition.search_role == RecordRole.CATALOG and (RecordRole.CATALOG in roles or allow_declared_catalog):
-                    op_roles = [RecordRole.CATALOG]
-                else:
-                    op_roles = [r for r in roles if r == tbl.definition.search_role]
-            else:
-                op_roles = roles
+            op_roles = roles if explicit_roles else None
             eff_ev = None if evidence == "any" else (evidence or (draft.evidence or None))
             events, _, _ = index.query_records(
                 domains=[tbl.domain], event_type=tbl.kind, roles=op_roles,
@@ -1027,13 +1020,8 @@ def execute_unified_plan(
     if not ok:
         return "structured", base_plan, {"operation": "unresolved", "reason": "uncertain_conditions"}, [], 0, roles
 
-    if tbl and tbl.definition.search_role:
-        if tbl.definition.search_role == RecordRole.CATALOG and (RecordRole.CATALOG in roles or allow_declared_catalog):
-            eff_roles = [RecordRole.CATALOG]
-        else:
-            eff_roles = [r for r in roles if r == tbl.definition.search_role]
-    else:
-        eff_roles = roles
+    eff_roles = roles if (explicit_roles or tbl is None) else None
+    eff_exclude = None if tbl is not None else exclude_tables
     eff_evidence = None if evidence == "any" else (evidence or (draft.evidence or None))
     sort_dir = "occurred_at" if draft.order == "earliest" else "-occurred_at"
     eff_take = max(1, draft.take)
@@ -1094,7 +1082,7 @@ def execute_unified_plan(
 
     count_blocked = count_redactions and privacy > PrivacyLevel.L0_LOCAL_ONLY and not draft.summary_contains
     events, available, _ = index.query_records(
-        domains=scope_domains, event_type=scope_kind, roles=eff_roles,
+        domains=scope_domains, event_type=scope_kind, roles=eff_roles, exclude_tables=eff_exclude,
         time_windows=tuple(windows),
         summary_contains=draft.summary_contains.strip() or None,
         evidence=eff_evidence, tags=tags, archive_version=version, max_privacy_level=privacy,
@@ -1106,12 +1094,12 @@ def execute_unified_plan(
         if needs_scan or paged or draft.mode == "count":
             trace["available"] = available
     if needs_scan and available > read_limit:
-        return "structured", search_plan, {"operation": "unresolved", "reason": "range_too_large"}, [], 0, eff_roles
+        return "structured", search_plan, {"operation": "unresolved", "reason": "range_too_large"}, [], 0, eff_roles or []
 
     blocked = 0
     if count_blocked:
         _, total_all, _ = index.query_records(
-            domains=scope_domains, event_type=scope_kind, roles=eff_roles,
+            domains=scope_domains, event_type=scope_kind, roles=eff_roles, exclude_tables=eff_exclude,
             time_windows=tuple(windows), evidence=eff_evidence, tags=tags,
             archive_version=version, limit=0,
         )
