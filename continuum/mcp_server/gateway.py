@@ -21,6 +21,7 @@ from continuum.retrieval.intent_reader import SearchIntentReader
 from continuum.retrieval.query_planner import build_table_catalog, execute_unified_plan, plan_unified_query
 from continuum.retrieval.query_templates import match_preset_template, resolve_explicit_template
 from continuum.retrieval.record_search import fallback_search
+from continuum.retrieval.table_relations import expand_serialized_records, reverse_search_via_relations
 from continuum.retrieval.search_answer import should_synthesize_answer, synthesize_answer
 from continuum.retrieval.structured_runtime import PlanningUnavailable, StructuredPlanner
 from continuum.vault.store import VaultStore
@@ -264,6 +265,10 @@ class ContinuumMCPGateway:
         include_reference: bool = False,
         roles: list[str] | None = None,
         lexical_only: bool = False,
+        expand_relations: bool = True,
+        related_query: str | None = None,
+        related_where: dict[str, Any] | None = None,
+        relation: str | None = None,
         tags: list[str] | None = None,
         start: str | None = None,
         end: str | None = None,
@@ -305,6 +310,7 @@ class ContinuumMCPGateway:
 
         query_text = (query or "").strip()
         schemas = self.index.list_table_schemas(eff_domains, kind=kind)
+        schemas_by_id = {f"{t.domain}/{t.kind}": t for t in schemas}
         table_stats = self.index.table_catalog_stats(
             domains=eff_domains,
             roles=eff_roles if explicit_roles else None,
@@ -331,6 +337,78 @@ class ContinuumMCPGateway:
         def _serialize_report_row(ev: EventRecord, _c: AppClientRecord) -> tuple[dict[str, Any], int]:
             obj, r_cnt = self._sanitize_event_for_caller(ev, priv_floor)
             return {**obj, "data": obj["payload"]}, r_cnt
+
+        def _maybe_expand(rows: list[dict[str, Any]], matched_keys: dict[tuple[str, str], set[str]] | None = None) -> None:
+            if not expand_relations or not rows:
+                return
+            expand_serialized_records(
+                self.index,
+                rows,
+                schemas_by_id=schemas_by_id,
+                archive_version=target_ver,
+                max_privacy_level=priv_floor,
+                allowed_domains=allowed_domains,
+                matched_keys_by_rel=matched_keys,
+            )
+
+        # Explicit Cross-Table Reverse Filter (related_query / related_where)
+        clean_rel_q = (related_query or "").strip()
+        clean_rel_where = related_where if isinstance(related_where, dict) and related_where else None
+        if clean_rel_q or clean_rel_where:
+            rel_events, matched_keys = reverse_search_via_relations(
+                self.index,
+                schemas=schemas,
+                related_query=clean_rel_q or None,
+                related_where=clean_rel_where,
+                relation_name=(relation or "").strip() or None,
+                roles=eff_roles,
+                exclude_tables=exclude_tables,
+                start=bounds[0],
+                end=bounds[1],
+                tags=tags,
+                archive_version=target_ver,
+                max_privacy_level=priv_floor,
+                allowed_domains=allowed_domains,
+                limit=clamped_limit,
+                scan_limit=self.structured_record_limit,
+            )
+            field_redactions = 0
+            for ev in rel_events:
+                obj, r_cnt = self._sanitize_event_for_caller(ev, priv_floor)
+                items.append(obj)
+                field_redactions += r_cnt
+            _maybe_expand(items, matched_keys)
+            rel_plan: dict[str, Any] = {
+                "topic": query_text or clean_rel_q or "跨表关联筛选",
+                "timezone": zone.key,
+                "intent_source": "relation",
+                "related_query": clean_rel_q or None,
+                "related_where": clean_rel_where,
+                **({"relation": relation} if relation else {}),
+                **({"kind": kind} if kind else {}),
+            }
+            self.index.record_audit(
+                caller=caller,
+                tool_name="search",
+                archive_version=target_ver,
+                max_privacy_level=priv_floor,
+                returned_ids=[row["event_id"] for row in items],
+                redacted_count=field_redactions,
+            )
+            ans_text, ans_source = synthesize_answer(
+                rel_plan["topic"], rel_plan, items, None, answer_fn,
+            )
+            return {
+                "archive_version": target_ver,
+                "privacy_floor": int(priv_floor),
+                "mode": "relation",
+                "search_plan": rel_plan,
+                "answer": ans_text,
+                "answer_source": ans_source,
+                "count": len(items),
+                "redacted_count": field_redactions,
+                "results": items,
+            }
 
         # Stage 1: Preset Query Template (Explicit or High-Confidence Match)
         planned = None
@@ -387,6 +465,7 @@ class ContinuumMCPGateway:
                         for w in raw_win
                     ]
             else:
+                _maybe_expand(items)
                 returned_ids = [row["event_id"] for row in items]
                 if structured and structured.get("contributors"):
                     returned_ids = [row["event_id"] for row in structured["contributors"]]
@@ -415,6 +494,34 @@ class ContinuumMCPGateway:
         )
         search_plan = plan.model_dump(mode="json")
 
+        matched_rel_keys: dict[tuple[str, str], set[str]] | None = None
+        if plan.topic and len(matched) < clamped_limit and any(t.definition.relations for t in schemas):
+            rel_events, rel_keys = reverse_search_via_relations(
+                self.index,
+                schemas=schemas,
+                related_query=plan.topic,
+                roles=eff_roles,
+                exclude_tables=exclude_tables,
+                start=plan.start,
+                end=plan.end,
+                tags=tags,
+                archive_version=target_ver,
+                max_privacy_level=priv_floor,
+                allowed_domains=allowed_domains,
+                limit=clamped_limit,
+                scan_limit=self.structured_record_limit,
+            )
+            if rel_events:
+                matched_rel_keys = rel_keys
+                seen_eids = {ev.entity_id or ev.event_id for ev, _ in matched}
+                for rev_ev in rel_events:
+                    eid = rev_ev.entity_id or rev_ev.event_id
+                    if eid not in seen_eids and len(matched) < clamped_limit:
+                        matched.append((rev_ev, None))
+                        seen_eids.add(eid)
+                if mode == "lexical" and matched_rel_keys:
+                    mode = "relation"
+
         field_redactions = 0
         for ev, score in matched:
             obj, r_cnt = self._sanitize_event_for_caller(ev, priv_floor)
@@ -422,6 +529,7 @@ class ContinuumMCPGateway:
                 obj["score"] = score
             items.append(obj)
             field_redactions += r_cnt
+        _maybe_expand(items, matched_rel_keys)
 
         total_redacted = blocked_count + field_redactions
         returned_ids = [row["event_id"] for row in items]
@@ -483,6 +591,7 @@ class ContinuumMCPGateway:
                 "search_aliases": list(t.definition.search_aliases),
                 "data_schema": t.definition.data_schema,
                 "references": dict(t.definition.references),
+                "relations": {k: v.model_dump(mode="json") for k, v in t.definition.relations.items()},
                 "search_fields": {k: v.model_dump(mode="json") for k, v in t.definition.search_fields.items()},
                 "search_templates": {k: v.model_dump(mode="json") for k, v in t.definition.search_templates.items()},
             }
@@ -877,6 +986,23 @@ class ContinuumMCPGateway:
                             "default": False,
                             "description": "Skip LLM query planning and run fast SQLite lexical/filter lookup directly (ideal for ID or keyword lookups in catalogs).",
                         },
+                        "expand_relations": {
+                            "type": "boolean",
+                            "default": True,
+                            "description": "Automatically resolve declared cross-table links (attaching resolved_relations with target summaries/fields).",
+                        },
+                        "related_query": {
+                            "type": "string",
+                            "description": "Cross-table reverse filter: find records linking to target items matching these space-separated keywords (e.g. '胸部 杠铃' or '杠铃卧推').",
+                        },
+                        "related_where": {
+                            "type": "object",
+                            "description": "Cross-table reverse filter by exact target field values (e.g. {'body_part_zh': '胸部'}).",
+                        },
+                        "relation": {
+                            "type": "string",
+                            "description": "Optional specific declared relation name to filter on (omit to check all declared relations on the table).",
+                        },
                         "tags": {"type": "array", "items": {"type": "string"}},
                         "start": {"type": "string", "description": "Optional inclusive ISO date (YYYY-MM-DD) or timestamp"},
                         "end": {"type": "string", "description": "Optional inclusive ISO date (YYYY-MM-DD) or timestamp"},
@@ -1012,6 +1138,10 @@ class ContinuumMCPGateway:
                 include_reference=bool(args.get("include_reference", False)),
                 roles=args.get("roles"),
                 lexical_only=bool(args.get("lexical_only", False)),
+                expand_relations=bool(args.get("expand_relations", True)),
+                related_query=args.get("related_query"),
+                related_where=args.get("related_where") if isinstance(args.get("related_where"), dict) else None,
+                relation=args.get("relation"),
                 tags=args.get("tags"),
                 start=args.get("start"),
                 end=args.get("end"),

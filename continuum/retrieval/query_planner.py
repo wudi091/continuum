@@ -208,6 +208,11 @@ class TableCatalog:
                 item["aspects"] = list(defn.search_summary_aspects)
             if defn.search_evidence:
                 item["states"] = sorted(defn.search_evidence)
+            if defn.relations:
+                item["relations"] = {
+                    rname: f"{rel.source_path} -> {rel.target_table}.{rel.target_field}"
+                    for rname, rel in defn.relations.items()
+                }
             out[tid] = item
         return out
 
