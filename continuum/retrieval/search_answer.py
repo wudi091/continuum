@@ -106,11 +106,47 @@ def _interval(plan: dict, facts: dict) -> str:
     return f"{first}，{other}是在 {dates[1]}，{gap}。"
 
 
+def _relation_excerpt(row: dict, limit: int = 5) -> str:
+    rels = row.get("resolved_relations")
+    if not isinstance(rels, dict) or not rels:
+        return ""
+    matched_labels: list[str] = []
+    all_labels: list[str] = []
+    for items in rels.values():
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            data = item.get("data") if isinstance(item.get("data"), dict) else {}
+            label = (
+                data.get("name_zh")
+                or data.get("name")
+                or data.get("title")
+                or item.get("summary")
+                or item.get("key")
+            )
+            if not isinstance(label, str) or not label.strip():
+                continue
+            clean = " ".join(label.split())[:40]
+            if item.get("matched") and clean not in matched_labels:
+                matched_labels.append(clean)
+            if clean not in all_labels:
+                all_labels.append(clean)
+    chosen = matched_labels or all_labels
+    if not chosen:
+        return ""
+    shown = "、".join(chosen[:limit])
+    suffix = f" 等 {len(chosen)} 项" if len(chosen) > limit else ""
+    prefix = "命中关联：" if matched_labels else "包含关联："
+    return f"（{prefix}{shown}{suffix}）"
+
+
 def _events(plan: dict, rows: list[dict], count: int) -> str:
     zone = ZoneInfo(plan["timezone"])
     weekday = any(word in plan["topic"] for word in ("星期几", "周几", "礼拜几"))
     if count > 1:
-        examples = [f"{_when(row, zone, weekday)}{_quote(row)}" for row in rows[:3]]
+        examples = [f"{_when(row, zone, weekday)}{_quote(row)}{_relation_excerpt(row, limit=3)}" for row in rows[:3]]
         lead = f"找到了 {count} 条符合条件的记录"
         if all(examples):
             lead += ("，分别是" if count == len(examples) else "，其中包括") + "、".join(examples)
@@ -123,6 +159,9 @@ def _events(plan: dict, rows: list[dict], count: int) -> str:
     first = subject + (f"是在 {when}" if when else "")
     if title:
         first += ("，摘要写的是" if plan.get("summary_aspect") else "，内容是") + title
+    rel_text = _relation_excerpt(row, limit=6)
+    if rel_text:
+        first += rel_text
     return first + "。"
 
 
@@ -186,8 +225,18 @@ def search_answer(plan: dict[str, Any], rows: list[dict], facts: dict | None, *,
             return "暂时无法核实答案。" + detail
         if not rows:
             return "在当前范围内没找到相关记录。"
+        if len(rows) > 1 and any(row.get("resolved_relations") for row in rows[:3]):
+            zone = ZoneInfo(plan.get("timezone") or "UTC")
+            examples = [f"{_when(row, zone)}{_quote(row)}{_relation_excerpt(row, limit=3)}" for row in rows[:3]]
+            if all(examples):
+                lead = f"找到了 {len(rows)} 条相关记录"
+                lead += ("，分别是" if len(rows) == len(examples) else "，其中包括") + "、".join(examples)
+                return lead + "。"
         quote = _quote(rows[0])
-        return f"有一条相关记录写着{quote}。" if quote else "找到了可能相关的记录，请查看原文。"
+        rel_text = _relation_excerpt(rows[0], limit=6)
+        if quote:
+            return f"有一条相关记录写着{quote}{rel_text}。"
+        return f"找到了相关记录{rel_text}。" if rel_text else "找到了可能相关的记录，请查看原文。"
     if reason := facts.get("reason"):
         if facts["operation"] == "days" and reason == "insufficient_records":
             return ("只找到一条记录，需要两条不同的记录才能算出间隔。" if facts["matched_records"]

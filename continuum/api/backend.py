@@ -77,6 +77,7 @@ from continuum.retrieval.query_templates import (
     resolve_explicit_template,
 )
 from continuum.retrieval.record_search import fallback_search
+from continuum.retrieval.table_relations import expand_serialized_records, reverse_search_via_relations
 from continuum.retrieval.search_answer import should_synthesize_answer, synthesize_answer
 from continuum.retrieval.search_models import SearchModelError, SearchModels
 from continuum.retrieval.source_evidence import EvidenceMode, EvidenceSource, SourceEvidenceReader, recap, select_subjects, verdict
@@ -271,6 +272,7 @@ class QueryRecordsRequest(BaseModel):
     sort: str = "-occurred_at"
     limit: int = Field(default=50, ge=1, le=500)
     offset: int = Field(default=0, ge=0)
+    expand_relations: bool = False
 
 
 class KVPutRequest(BaseModel):
@@ -295,6 +297,10 @@ class SearchRequest(BaseModel):
     top_k: int = Field(default=10, ge=1, le=50)
     version: int | None = Field(default=None, ge=1)
     lexical_only: bool = False
+    expand_relations: bool = True
+    related_query: str | None = Field(default=None, max_length=200)
+    related_where: dict[str, Any] | None = None
+    relation: str | None = Field(default=None, max_length=64)
     include_trace: bool = False
 
 
@@ -1791,6 +1797,7 @@ def create_backend_app(
         sort: str,
         limit: int,
         offset: int,
+        expand_relations: bool = False,
     ) -> dict[str, Any]:
         eff_domains = _resolve_read_domains(client, domains)
         dt_start = _parse_iso_dt(start) if start else None
@@ -1825,6 +1832,17 @@ def create_backend_app(
             obj, r_cnt = _serialize_record(ev, client)
             serialized.append(obj)
             redacted_total += r_cnt
+
+        if expand_relations and serialized:
+            rel_schemas = {f"{t.domain}/{t.kind}": t for t in state.index.list_table_schemas(eff_domains)}
+            expand_serialized_records(
+                state.index,
+                serialized,
+                schemas_by_id=rel_schemas,
+                archive_version=target_ver,
+                max_privacy_level=client.max_privacy_level,
+                allowed_domains=client.allowed_domains,
+            )
 
         state.index.record_audit(
             caller=f"app:{client.app_id}",
@@ -1863,6 +1881,7 @@ def create_backend_app(
         sort: str = Query(default="-occurred_at"),
         limit: int = Query(default=50, ge=1, le=500),
         offset: int = Query(default=0, ge=0),
+        expand_relations: bool = Query(default=False),
         client: AppClientRecord = Depends(records_read),
     ) -> dict[str, Any]:
         dom_list: list[str] | None = None
@@ -1907,6 +1926,7 @@ def create_backend_app(
             sort=sort,
             limit=limit,
             offset=offset,
+            expand_relations=expand_relations,
         )
 
     @app.post("/v1/records/query")
@@ -1931,6 +1951,7 @@ def create_backend_app(
             sort=req.sort,
             limit=req.limit,
             offset=req.offset,
+            expand_relations=req.expand_relations,
         )
 
     @app.post("/v1/records/aggregate")
@@ -2481,8 +2502,8 @@ def create_backend_app(
         request: Request,
         client: AppClientRecord = Depends(search_access),
     ) -> dict[str, Any]:
-        if not req.query.strip() and not req.template:
-            raise HTTPException(status_code=422, detail="Either query or template is required")
+        if not req.query.strip() and not req.template and not (req.related_query and req.related_query.strip()) and not req.related_where:
+            raise HTTPException(status_code=422, detail="Either query, template, related_query, or related_where is required")
         trace = {} if req.include_trace else None
         started = time.perf_counter()
         result = run_search(req, request, client, trace)
@@ -2493,7 +2514,10 @@ def create_backend_app(
             if not req.lexical_only and should_synthesize_answer(active_reader)
             else None
         )
-        question_for_answer = req.query.strip() or f"执行预设模板 {req.template}"
+        question_for_answer = (
+            req.query.strip()
+            or (f"执行预设模板 {req.template}" if req.template else (req.related_query or "").strip() or "跨表关联筛选")
+        )
         answer_text, answer_source = synthesize_answer(
             question_for_answer, result["search_plan"], result["results"],
             result.get("structured"), answer_fn, fallback=result.get("search_fallback"),
@@ -2527,6 +2551,7 @@ def create_backend_app(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
         schemas = state.index.list_table_schemas(eff_domains, kind=req.kind)
+        schemas_by_id = {f"{t.domain}/{t.kind}": t for t in schemas}
         table_stats = state.index.table_catalog_stats(
             domains=eff_domains,
             roles=eff_roles if explicit_roles else None,
@@ -2540,6 +2565,71 @@ def create_backend_app(
         planned_windows: list[tuple[datetime | None, datetime | None]] | None = None
         planned_evidence: EvidenceState | None = None
         intent_source: Literal["literal", "model", "template"] | None = None
+
+        def _maybe_expand(rows_list: list[dict[str, Any]], matched_keys: dict[tuple[str, str], set[str]] | None = None) -> None:
+            if not req.expand_relations or not rows_list:
+                return
+            expand_serialized_records(
+                state.index,
+                rows_list,
+                schemas_by_id=schemas_by_id,
+                archive_version=target_ver,
+                max_privacy_level=client.max_privacy_level,
+                allowed_domains=client.allowed_domains,
+                matched_keys_by_rel=matched_keys,
+            )
+
+        # Explicit Cross-Table Reverse Filter (related_query / related_where)
+        clean_rel_q = (req.related_query or "").strip()
+        clean_rel_where = req.related_where if isinstance(req.related_where, dict) and req.related_where else None
+        if clean_rel_q or clean_rel_where:
+            rel_events, matched_keys = reverse_search_via_relations(
+                state.index,
+                schemas=schemas,
+                related_query=clean_rel_q or None,
+                related_where=clean_rel_where,
+                relation_name=(req.relation or "").strip() or None,
+                roles=eff_roles,
+                exclude_tables=exclude_tables,
+                start=bounds[0],
+                end=bounds[1],
+                archive_version=target_ver,
+                max_privacy_level=client.max_privacy_level,
+                allowed_domains=client.allowed_domains,
+                limit=req.top_k,
+                scan_limit=structured_record_limit,
+            )
+            rel_rows: list[dict[str, Any]] = []
+            redacted_total = 0
+            for ev in rel_events:
+                obj, r_cnt = _serialize_record(ev, client)
+                rel_rows.append(obj)
+                redacted_total += r_cnt
+            _maybe_expand(rel_rows, matched_keys)
+            rel_plan: dict[str, Any] = {
+                "topic": req.query.strip() or clean_rel_q or "跨表关联筛选",
+                "timezone": zone.key,
+                "intent_source": "relation",
+                "related_query": clean_rel_q or None,
+                "related_where": clean_rel_where,
+                **({"relation": req.relation} if req.relation else {}),
+                **({"kind": req.kind} if req.kind else {}),
+            }
+            state.index.record_audit(
+                caller=f"app:{client.app_id}", tool_name="http:search", archive_version=target_ver,
+                max_privacy_level=client.max_privacy_level,
+                returned_ids=[row["entity_id"] for row in rel_rows],
+                redacted_count=redacted_total,
+            )
+            return {
+                "archive_version": target_ver,
+                "privacy_floor": int(client.max_privacy_level),
+                "roles": [r.value for r in (eff_roles or [])],
+                "mode": "relation",
+                "search_plan": rel_plan,
+                "count": len(rel_rows),
+                "results": rel_rows,
+            }
 
         # ---- Stage 1: Preset Query Templates (Explicit or High-Confidence Match) ----
         template_hit = None
@@ -2568,6 +2658,7 @@ def create_backend_app(
                 exclude_tables=exclude_tables, explicit_roles=explicit_roles,
             )
             assert structured is not None
+            _maybe_expand(rows)
             search_plan["intent_source"] = "template"
             search_plan["template"] = template_id
             structured["elapsed_ms"] = round((time.perf_counter() - plan_started) * 1000)
@@ -2658,6 +2749,7 @@ def create_backend_app(
                 )
                 if mode != "search":
                     assert structured is not None
+                    _maybe_expand(rows)
                     structured["elapsed_ms"] = round((time.perf_counter() - plan_started) * 1000)
                     state.index.record_audit(
                         caller=f"app:{client.app_id}", tool_name="http:search", archive_version=target_ver,
@@ -2697,6 +2789,33 @@ def create_backend_app(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+        matched_rel_keys: dict[tuple[str, str], set[str]] | None = None
+        if plan.topic and len(matched) < req.top_k and any(t.definition.relations for t in schemas):
+            rel_events, rel_keys = reverse_search_via_relations(
+                state.index,
+                schemas=schemas,
+                related_query=plan.topic,
+                roles=eff_roles,
+                exclude_tables=exclude_tables,
+                start=plan.start,
+                end=plan.end,
+                archive_version=target_ver,
+                max_privacy_level=client.max_privacy_level,
+                allowed_domains=client.allowed_domains,
+                limit=req.top_k,
+                scan_limit=structured_record_limit,
+            )
+            if rel_events:
+                matched_rel_keys = rel_keys
+                seen_eids = {ev.entity_id or ev.event_id for ev, _ in matched}
+                for rev_ev in rel_events:
+                    eid = rev_ev.entity_id or rev_ev.event_id
+                    if eid not in seen_eids and len(matched) < req.top_k:
+                        matched.append((rev_ev, None))
+                        seen_eids.add(eid)
+                if mode == "lexical" and matched_rel_keys:
+                    mode = "relation"
+
         results: list[dict[str, Any]] = []
         redacted_total = 0
         for ev, score in matched:
@@ -2704,6 +2823,7 @@ def create_backend_app(
             obj["score"] = score
             results.append(obj)
             redacted_total += r_cnt
+        _maybe_expand(results, matched_rel_keys)
 
         state.index.record_audit(
             caller=f"app:{client.app_id}", tool_name="http:search", archive_version=target_ver,

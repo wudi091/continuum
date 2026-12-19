@@ -55,6 +55,37 @@ class QueryTemplate(BaseModel):
     report: dict[str, Any] | None = None
 
 
+class TableRelation(BaseModel):
+    """Declarative cross-table link from a payload path to a target table key."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    source_path: str = Field(
+        min_length=1, max_length=128,
+        description="Dot path into this table's data; use '[]' to traverse arrays (e.g. 'category_id' or 'value.entries[].id').",
+    )
+    target_table: str = Field(
+        min_length=1, max_length=128,
+        description="Target table as 'kind' (same domain) or 'domain/kind'.",
+    )
+    target_field: str = Field(
+        default="entity_id", min_length=1, max_length=128,
+        description="Target match key: 'entity_id' or a dot path into target data (e.g. 'id', 'key').",
+    )
+    display_fields: list[str] = Field(
+        default_factory=list, max_length=16,
+        description="Optional subset of target payload dot paths returned when expanding.",
+    )
+    fallback_tables: list[str] = Field(
+        default_factory=list, max_length=4,
+        description="Optional fallback target tables checked when primary target has no match.",
+    )
+    fallback_field: str | None = Field(
+        default=None, min_length=1, max_length=128,
+        description="Optional match key for fallback_tables (defaults to target_field).",
+    )
+
+
 class TableDefinition(BaseModel):
     """App-independent contract for the JSON payload of one logical table."""
 
@@ -63,6 +94,10 @@ class TableDefinition(BaseModel):
     data_schema: dict[str, Any]
     description: str | None = Field(default=None, min_length=1, max_length=240)
     references: dict[str, str] = Field(default_factory=dict)
+    relations: dict[str, TableRelation] = Field(
+        default_factory=dict,
+        description="Declarative cross-table links supporting nested array paths, expansion, and reverse filtering.",
+    )
     reference_only: bool = Field(
         default=False,
         description="Mark static reference catalogs or config tables to skip in default archive-wide searches.",
@@ -121,6 +156,15 @@ class TableDefinition(BaseModel):
             raise ValueError(f"Required fields must be declared: {sorted(unknown)}")
         if self.references.keys() - properties.keys():
             raise ValueError("Reference fields must be declared properties")
+        for rname, rel in self.relations.items():
+            if not rname.strip():
+                raise ValueError("Relation name must not be blank")
+            if not rel.source_path.strip() or ".." in rel.source_path:
+                raise ValueError(f"Relation '{rname}' has invalid source_path: {rel.source_path!r}")
+            for tref in [rel.target_table, *rel.fallback_tables]:
+                parts = tref.split("/")
+                if len(parts) > 2 or any(not p.strip() for p in parts):
+                    raise ValueError(f"Relation '{rname}' has invalid target table '{tref}'")
         for name, spec in self.search_fields.items():
             rule = properties.get(name)
             field_type = rule.get("type") if isinstance(rule, dict) else None
@@ -179,6 +223,7 @@ class TableDefinition(BaseModel):
         return (
             json.dumps(previous.data_schema, sort_keys=True) == json.dumps(restricted, sort_keys=True)
             and {key: value for key, value in self.references.items() if key in fields} == previous.references
+            and all(self.relations.get(key) == value for key, value in previous.relations.items())
             and previous.description in (None, self.description)
             and (not previous.reference_only or self.reference_only)
             and set(previous.search_aliases).issubset(self.search_aliases)
